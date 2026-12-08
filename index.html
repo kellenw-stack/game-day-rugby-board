@@ -90,7 +90,6 @@
     <div id="menu"><div class="dim"></div><div id="ring"></div></div>
   </div>
   <div id="bar" class="bottom" role="toolbar" aria-label="Drawing tools">
-    <button id="field" aria-label="Back to full field" disabled><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="1"/><path d="M12 5v14M7.5 5v14M16.5 5v14" stroke-dasharray="2 2"/></svg></button>
     <button id="variant" class="txt" aria-label="Rugby variant: 15s, 10s or 7s">15s</button>
     <span class="sep"></span>
     <button class="swatch on" style="--c:#111" data-c="0" aria-label="Black pen (our team)"></button>
@@ -128,7 +127,6 @@ const tctx = tc.getContext('2d');
 const ictx = ic.getContext('2d');
 const undoBtn = document.getElementById('undo');
 const clearBtn = document.getElementById('clear');
-const fieldBtn = document.getElementById('field');
 const variantBtn = document.getElementById('variant');
 
 let view = { s: 1, ox: 0, oy: 0, rot: false, dpr: 1, w: 0, h: 0 };
@@ -200,10 +198,8 @@ function setView() {
     zoom.cx = a0 + A / 2; zoom.cy = c0 + C / 2;          // keep the stored centre inside the pitch too
     view = { s, rot: f.rot, dpr, w: sw, h: sh, ox: 0, oy: 0, x0: a0, x1: a0 + A, y0: c0 };
   }
-  fieldBtn.disabled = !zoom;
   drawPitch(); drawTokens(); redrawInk();
 }
-function resetZoom() { zoom = null; setView(); changed(); toast('Full field'); }
 
 // ---------- Pinch to zoom: two fingers zoom and pan; the point under the fingers stays under them ----------
 const touches = new Map();      // active touch pointers -> [x, y] on the board
@@ -904,7 +900,6 @@ bar.addEventListener('click', (e) => {
   else if (b === undoBtn) undo();
   else if (b === clearBtn) clearBoard();
   else if (b === variantBtn) cycleVariant();
-  else if (b === fieldBtn) resetZoom();
 });
 function undo() {
   const h = history.pop(); if (!h) return;
