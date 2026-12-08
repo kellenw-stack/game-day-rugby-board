@@ -1,0 +1,740 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#1f3d23">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Pitch Board">
+<title>Pitch Board</title>
+<meta name="claude:search" content="A full-screen top-down rugby union pitch with field lines that a coach draws on with a finger or stylus. Pick a pen colour, draw runs and positions, long-press to drop in numbered player formations for set pieces and open play, drag from a player to draw their run, switch between full and partial field views, undo or clear in one tap. Works like a tactics whiteboard or coaching clipboard.">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<style>
+  :root { --bar: 68px; --bg: #1f3d23; --btn: #2c5531; --ink-ring: #fff; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg);
+    -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+    overscroll-behavior: none; font: 600 12px/1 system-ui, -apple-system, sans-serif; color: #fff; }
+  #app { position: fixed; inset: 0; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+  #stage { position: absolute; touch-action: none; }
+  #stage > canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
+  #bar { position: absolute; display: flex; align-items: center; justify-content: center; gap: 10px; touch-action: manipulation; }
+  #bar.bottom { flex-direction: row; }
+  #bar.side { flex-direction: column; }
+  #bar .sep { flex: 0 0 auto; width: 1px; height: 32px; background: #ffffff33; margin: 0 4px; }
+  #bar.side .sep { width: 32px; height: 1px; margin: 4px 0; }
+  button { appearance: none; border: 0; margin: 0; padding: 0; cursor: pointer; flex: 0 0 auto;
+    width: 48px; height: 48px; border-radius: 50%; display: grid; place-items: center;
+    background: var(--btn); color: #fff; touch-action: manipulation; }
+  button:active { transform: scale(.92); }
+  button.swatch { background: var(--c); box-shadow: inset 0 0 0 2px #ffffff40; }
+  button.swatch.on { box-shadow: 0 0 0 3px var(--bg), 0 0 0 6px var(--ink-ring); }
+  button svg { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+  button:disabled { opacity: .35; }
+  #bar.tight { gap: 6px; }
+  #bar.tight button { width: 40px; height: 40px; }
+  #bar.tight .sep { margin: 0 1px; }
+  #bar.side.tight .sep { margin: 1px 0; }
+  #toast { position: absolute; left: 50%; top: 16px; transform: translateX(-50%); background: #000c; padding: 10px 14px;
+    border-radius: 20px; opacity: 0; transition: opacity .2s; pointer-events: none; }
+  #toast.show { opacity: 1; }
+  /* field picker */
+  #picker { position: absolute; inset: 0; display: none; touch-action: manipulation; }
+  #picker.open { display: grid; place-items: center; }
+  #picker .dim { position: absolute; inset: 0; background: #000a; }
+  #picker .panel { position: relative; display: flex; flex-direction: column; align-items: center; gap: 10px; }
+  #picker .hint { font-size: 14px; }
+  #picker canvas { border-radius: 6px; box-shadow: 0 6px 24px #000a; cursor: pointer; }
+  #fullBtn { width: auto; height: 44px; padding: 0 20px; border-radius: 22px; background: #f4f7f2; color: #14301a; font: 700 15px system-ui, sans-serif; }
+  #field.on { background: #ffd400; color: #14301a; }
+  /* radial formation menu */
+  #menu { position: absolute; inset: 0; display: none; touch-action: none; }
+  #menu.open { display: block; }
+  #menu .dim { position: absolute; inset: 0; background: #0006; }
+  #ring { position: absolute; width: 0; height: 0; animation: pop .12s ease-out; }
+  @keyframes pop { from { transform: scale(.6); opacity: 0; } }
+  @media (prefers-reduced-motion: reduce) { #ring { animation: none; } }
+  #ring button { position: absolute; width: 76px; height: 76px; margin: -38px 0 0 -38px; border-radius: 50%;
+    background: #f4f7f2; color: #14301a; font: 700 13px/1.1 system-ui, sans-serif; text-align: center; padding: 4px;
+    box-shadow: 0 4px 14px #0007; }
+  #ring button.att { background: #111; color: #fff; }
+  #ring button.def { background: #f4f7f2; color: #111; box-shadow: inset 0 0 0 3px #111, 0 4px 14px #0007; }
+  #ring button.hub { width: 52px; height: 52px; margin: -26px 0 0 -26px; background: #1f3d23; color: #fff; font-size: 13px; box-shadow: inset 0 0 0 2px #ffffff66, 0 4px 14px #0007; }
+  #ring button.hub svg { width: 22px; height: 22px; display: block; margin: 0 auto 2px; }
+  #ring button.opp { width: auto; height: 40px; margin: 0; transform: translate(-50%, -50%); border-radius: 20px; padding: 0 14px 0 10px;
+    background: #000c; color: #fff; display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+  #ring button.opp i { width: 18px; height: 18px; border-radius: 50%; background: #e8262b; box-shadow: inset 0 0 0 2px #fff; opacity: .35; }
+  #ring button.opp.on i { opacity: 1; }
+  #ring button.opp:active { transform: translate(-50%, -50%) scale(.94); }
+  #ring button.seg { padding: 4px; gap: 2px; }
+  #ring button.seg span { padding: 8px 12px; border-radius: 16px; opacity: .6; }
+  #ring button.seg span.on { background: #f4f7f2; color: #111; opacity: 1; }
+  #ring .title { position: absolute; transform: translate(-50%, -50%); white-space: nowrap; color: #fff; font-weight: 700;
+    font-size: 14px; background: #000a; padding: 6px 10px; border-radius: 14px; pointer-events: none; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="stage">
+    <canvas id="pitch"></canvas>
+    <canvas id="tok"></canvas>
+    <canvas id="ink"></canvas>
+    <div id="menu"><div class="dim"></div><div id="ring"></div></div>
+    <div id="picker"><div class="dim"></div><div class="panel"><div class="hint">Tap where to zoom</div><canvas id="mini"></canvas><button id="fullBtn">Full field</button></div></div>
+  </div>
+  <div id="bar" class="bottom" role="toolbar" aria-label="Drawing tools">
+    <button id="field" aria-label="Change field layout"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="1"/><path d="M12 5v14M7.5 5v14M16.5 5v14" stroke-dasharray="2 2"/></svg></button>
+    <span class="sep"></span>
+    <button class="swatch on" style="--c:#111" data-c="0" aria-label="Black pen (our team)"></button>
+    <button class="swatch" style="--c:#e8262b" data-c="1" aria-label="Red pen (opposition)"></button>
+    <button class="swatch" style="--c:#1d6cf2" data-c="2" aria-label="Blue pen (running lines)"></button>
+    <button class="swatch" style="--c:#ffd400" data-c="3" aria-label="Yellow pen (ball)"></button>
+    <span class="sep"></span>
+    <button id="undo" aria-label="Undo" disabled><svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></button>
+    <button id="clear" aria-label="Clear board" disabled><svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></button>
+  </div>
+  <div id="toast"></div>
+</div>
+<script>
+'use strict';
+{
+// ---------- Pitch geometry (metres). Length axis x: 0..120 incl. 10 m in-goals. Width axis y: 0..70 ----------
+const L = 120, W = 70, IG = 10;
+const COLORS = ['#111111', '#e8262b', '#1d6cf2', '#ffd400'];
+const BASE_W = 0.7;               // stroke width in metres (scales with screen so it looks the same everywhere)
+const STORE = 'pitchboard.v1';
+const LONG_PRESS_MS = 450, LONG_PRESS_SLOP = 10;   // ms held, px of movement allowed
+
+const app = document.getElementById('app');
+const stage = document.getElementById('stage');
+const bar = document.getElementById('bar');
+const pc = document.getElementById('pitch');
+const tc = document.getElementById('tok');
+const ic = document.getElementById('ink');
+const menu = document.getElementById('menu');
+const ring = document.getElementById('ring');
+const pctx = pc.getContext('2d', { alpha: false });
+const tctx = tc.getContext('2d');
+const ictx = ic.getContext('2d', { desynchronized: true }) || ic.getContext('2d');
+const undoBtn = document.getElementById('undo');
+const clearBtn = document.getElementById('clear');
+const fieldBtn = document.getElementById('field');
+
+let view = { s: 1, ox: 0, oy: 0, rot: false, dpr: 1, w: 0, h: 0 };
+let strokes = [];        // {c, p:[x,y,...], r:[radius...]} in metres
+let tokens = [];         // {n, team:0|1, x, y} in metres. team 0 = us
+let history = [];        // {t:'add'} | {t:'tok', saved} | {t:'clear', saved, savedTok}
+let color = 0;
+let showOpp = false;     // formations also place the opposition (red)
+const dir = 1;           // we attack toward the top (portrait) or the right (landscape)
+
+// pitch metres -> stage CSS px. Portrait: the pitch's +x end is at the top.
+// The board shows either the full field or a zoomed area. Our attack direction never changes:
+// portrait = bottom to top, landscape = left to right. A zoomed view crops both length and width to fit the screen.
+const ZOOM = 2;                 // zoomed views are this many times bigger than the full field
+let zoom = null;                // null = full field, else { cx, cy } centre of the zoomed area in pitch metres
+function toScreen(x, y) {
+  return view.rot ? [view.ox + (y - view.y0) * view.s, view.oy + (view.x1 - x) * view.s]
+                  : [view.ox + (x - view.x0) * view.s, view.oy + (y - view.y0) * view.s];
+}
+function toPitch(px, py) {
+  return view.rot ? [view.x1 - (py - view.oy) / view.s, view.y0 + (px - view.ox) / view.s]
+                  : [view.x0 + (px - view.ox) / view.s, view.y0 + (py - view.oy) / view.s];
+}
+function pitchTransform(c) {
+  const s = view.s;
+  if (view.rot) c.transform(0, -s, s, 0, view.ox - s * view.y0, view.oy + s * view.x1);
+  else c.transform(s, 0, 0, s, view.ox - s * view.x0, view.oy - s * view.y0);
+}
+
+// ---------- Layout: put the toolbar wherever it costs the pitch the least space ----------
+function fit(aw, ah) {
+  const land = Math.min(aw / L, ah / W), port = Math.min(aw / W, ah / L);
+  return land >= port ? { s: land, rot: false } : { s: port, rot: true };
+}
+// full-field view for a box of size w x h
+function fullView(w, h, f, dpr) {
+  const v = { s: f.s * 0.985, rot: f.rot, dpr, w, h, x0: 0, x1: L, y0: 0 };
+  v.ox = (w - (f.rot ? W : L) * v.s) / 2; v.oy = (h - (f.rot ? L : W) * v.s) / 2;
+  return v;
+}
+function layout() {
+  const cs = getComputedStyle(app);
+  const pt = parseFloat(cs.paddingTop), pr = parseFloat(cs.paddingRight), pb = parseFloat(cs.paddingBottom), pl = parseFloat(cs.paddingLeft);
+  const AW = app.clientWidth - pl - pr, AH = app.clientHeight - pt - pb;
+  const B = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--bar'));
+  const side = fit(AW - B, AH).s > fit(AW, AH - B).s;
+  const sw = side ? AW - B : AW, sh = side ? AH : AH - B;
+  Object.assign(stage.style, { left: pl + 'px', top: pt + 'px', width: sw + 'px', height: sh + 'px' });
+  bar.className = (side ? 'side' : 'bottom') + ((side ? AH : AW) < 470 ? ' tight' : '');
+  Object.assign(bar.style, side
+    ? { left: (pl + sw) + 'px', top: pt + 'px', width: B + 'px', height: AH + 'px' }
+    : { left: pl + 'px', top: (pt + sh) + 'px', width: AW + 'px', height: B + 'px' });
+  const f = fit(sw, sh);
+  const dpr = Math.min(window.devicePixelRatio || 1, 3);
+  view = fullView(sw, sh, f, dpr);
+  if (zoom) {
+    const s = f.s * ZOOM, A = (f.rot ? sh : sw) / s, C = (f.rot ? sw : sh) / s;   // visible metres along / across
+    const place = (c, ext, max) => ext >= max + 2 ? max / 2 - ext / 2 : clamp(c - ext / 2, -1, max + 1 - ext);
+    const a0 = place(zoom.cx, A, L), c0 = place(zoom.cy, C, W);
+    view = { s, rot: f.rot, dpr, w: sw, h: sh, ox: 0, oy: 0, x0: a0, x1: a0 + A, y0: c0 };
+  }
+  fieldBtn.classList.toggle('on', !!zoom);
+  for (const c of [pc, tc, ic]) { c.width = Math.round(sw * dpr); c.height = Math.round(sh * dpr); }
+  closeMenu(); closePicker();
+  drawPitch(); drawTokens(); redrawInk();
+}
+// name an area of the pitch, from our point of view
+function areaName(x) {
+  return x >= L - IG - 22 ? 'Their 22' : x >= L / 2 ? 'Their half' : x > IG + 22 ? 'Our half' : 'Our 22';
+}
+function setZoom(z) {
+  zoom = z; layout(); changed();
+  toast(z ? `Zoomed: ${areaName(z.cx)}` : 'Full field');
+}
+
+// ---------- Field picker: tap where to zoom, or full field ----------
+const picker = document.getElementById('picker');
+const mini = document.getElementById('mini');
+let miniView = null;
+function openPicker() {
+  closeMenu();
+  const f = fit(view.w * 0.82, view.h * 0.82 - 64);
+  const dpr = view.dpr, saved = view;
+  miniView = fullView(f.rot ? W * f.s : L * f.s, f.rot ? L * f.s : W * f.s, f, dpr);
+  mini.width = Math.round(miniView.w * dpr); mini.height = Math.round(miniView.h * dpr);
+  mini.style.width = miniView.w + 'px'; mini.style.height = miniView.h + 'px';
+  view = miniView; drawPitch(mini.getContext('2d'));
+  if (zoom) {                                   // outline the area being shown now
+    const c = mini.getContext('2d'), C = (saved.rot ? saved.w : saved.h) / saved.s;
+    const [ax, ay] = toScreen(saved.x0, saved.y0), [bx, by] = toScreen(saved.x1, saved.y0 + C);
+    c.setTransform(dpr, 0, 0, dpr, 0, 0); c.strokeStyle = '#ffd400'; c.lineWidth = 3;
+    c.strokeRect(Math.min(ax, bx), Math.min(ay, by), Math.abs(bx - ax), Math.abs(by - ay));
+  }
+  view = saved;
+  picker.classList.add('open');
+}
+function closePicker() { picker.classList.remove('open'); }
+mini.addEventListener('click', (e) => {
+  const r = mini.getBoundingClientRect(), saved = view;
+  view = miniView; const [x, y] = toPitch(e.clientX - r.left, e.clientY - r.top); view = saved;
+  setZoom({ cx: +clamp(x, 0, L).toFixed(1), cy: +clamp(y, 0, W).toFixed(1) });
+});
+document.getElementById('fullBtn').addEventListener('click', () => setZoom(null));
+picker.querySelector('.dim').addEventListener('click', closePicker);
+
+// ---------- Pitch rendering ----------
+function drawPitch(c = pctx) {
+  const s = view.s;
+  c.setTransform(view.dpr, 0, 0, view.dpr, 0, 0);
+  c.fillStyle = '#1f3d23'; c.fillRect(0, 0, view.w, view.h);
+  pitchTransform(c);
+  c.fillStyle = '#3e8a43'; c.fillRect(0, 0, L, W);
+  c.fillStyle = '#367b3b'; c.fillRect(0, 0, IG, W); c.fillRect(L - IG, 0, IG, W);
+  const lw = Math.max(1.6 / s, 0.18);
+  c.strokeStyle = '#f4f7f2'; c.lineCap = 'butt'; c.lineWidth = lw;
+  const line = (x1, y1, x2, y2, dash) => { c.setLineDash(dash || []); c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2); c.stroke(); };
+  const DASH = [2, 1.6], SHORT = [1, 2];
+  c.setLineDash([]); c.strokeRect(lw / 2, lw / 2, L - lw, W - lw);
+  for (const sgn of [1, -1]) {
+    const X = (m) => sgn > 0 ? m : L - m;
+    line(X(IG), 0, X(IG), W);                       // try line
+    line(X(IG + 22), 0, X(IG + 22), W);             // 22 m line
+    line(X(IG + 40), 0, X(IG + 40), W, DASH);       // 10 m line
+    line(X(IG + 5), 5, X(IG + 5), W - 5, SHORT);    // 5 m line in front of the try line
+  }
+  line(L / 2, 0, L / 2, W);
+  line(L / 2 - 0.5, W / 2, L / 2 + 0.5, W / 2);
+  for (const y of [5, 15, W - 15, W - 5]) line(IG, y, L - IG, y, y === 5 || y === W - 5 ? SHORT : DASH);
+  c.setLineDash([]);
+  c.lineWidth = Math.max(3 / s, 0.35); c.strokeStyle = '#ffffff';
+  for (const x of [IG, L - IG]) {
+    line(x, W / 2 - 2.8, x, W / 2 + 2.8);
+    c.fillStyle = '#fff';
+    for (const y of [W / 2 - 2.8, W / 2 + 2.8]) { c.beginPath(); c.arc(x, y, Math.max(3 / s, 0.45), 0, 7); c.fill(); }
+  }
+  c.setTransform(view.dpr, 0, 0, view.dpr, 0, 0);
+  const fs = Math.max(10, Math.min(22, 2.6 * s));
+  c.font = `700 ${fs}px system-ui, sans-serif`; c.fillStyle = '#ffffff55'; c.textAlign = 'center'; c.textBaseline = 'middle';
+  const labels = [[IG + 22, '22'], [IG + 40, '10'], [L / 2, '50'], [L - IG - 40, '10'], [L - IG - 22, '22']];
+  for (const [x, t] of labels) for (const y of [10, W - 10]) {
+    const [px, py] = toScreen(x, y), off = fs * 0.9;
+    c.fillText(t, view.rot ? px : px + off, view.rot ? py - off : py);
+  }
+}
+
+// ---------- Player markers ----------
+function tokR() { return Math.max(1.25 * view.s, 10); }          // CSS px
+function drawTokens() {
+  const c = tctx;
+  c.setTransform(view.dpr, 0, 0, view.dpr, 0, 0);
+  c.clearRect(0, 0, view.w, view.h);
+  const r = tokR();
+  c.font = `700 ${Math.round(r * 1.05)}px system-ui, sans-serif`; c.textAlign = 'center'; c.textBaseline = 'middle';
+  for (const t of tokens) {
+    const [x, y] = toScreen(t.x, t.y);
+    if (t === lifted) { c.beginPath(); c.arc(x, y, r * 1.9, 0, 7); c.fillStyle = '#ffffff40'; c.fill(); }
+    c.beginPath(); c.arc(x, y, r, 0, 7);
+    c.fillStyle = t.team ? '#e8262b' : '#111'; c.fill();
+    c.lineWidth = 2; c.strokeStyle = '#fff'; c.stroke();
+    c.fillStyle = '#fff'; c.fillText(t.n, x, y + r * 0.05);
+  }
+}
+function tokenAt(px, py) {
+  const r = tokR() * 1.25;
+  for (let i = tokens.length - 1; i >= 0; i--) {
+    const [x, y] = toScreen(tokens[i].x, tokens[i].y);
+    if ((x - px) ** 2 + (y - py) ** 2 <= r * r) return tokens[i];
+  }
+  return null;
+}
+const snap = () => tokens.map((t) => ({ ...t }));
+
+// ---------- Ink rendering ----------
+function setInkTransform() { ictx.setTransform(view.dpr, 0, 0, view.dpr, 0, 0); }
+function seg(ctx, st, i) {
+  const p = st.p;
+  const sp = (k) => toScreen(p[2 * k], p[2 * k + 1]);
+  const width = st.r[i] * view.s * 2;
+  ctx.lineWidth = width;
+  ctx.beginPath();
+  if (i === 0) { const [x, y] = sp(0); ctx.arc(x, y, width / 2, 0, 7); ctx.fillStyle = COLORS[st.c]; ctx.fill(); return; }
+  const [x0, y0] = sp(i - 1), [x1, y1] = sp(i);
+  if (i === 1) { ctx.moveTo(x0, y0); ctx.lineTo((x0 + x1) / 2, (y0 + y1) / 2); }
+  else {
+    const [xa, ya] = sp(i - 2);
+    ctx.moveTo((xa + x0) / 2, (ya + y0) / 2);
+    ctx.quadraticCurveTo(x0, y0, (x0 + x1) / 2, (y0 + y1) / 2);
+  }
+  ctx.stroke();
+}
+function finishStroke(ctx, st) {
+  const n = st.p.length / 2; if (n < 2) return;
+  const [x0, y0] = toScreen(st.p[2 * n - 4], st.p[2 * n - 3]), [x1, y1] = toScreen(st.p[2 * n - 2], st.p[2 * n - 1]);
+  ctx.lineWidth = st.r[n - 1] * view.s * 2;
+  ctx.beginPath(); ctx.moveTo((x0 + x1) / 2, (y0 + y1) / 2); ctx.lineTo(x1, y1); ctx.stroke();
+}
+function styleFor(st) { ictx.strokeStyle = COLORS[st.c]; ictx.lineCap = 'round'; ictx.lineJoin = 'round'; }
+function drawStroke(st) {
+  styleFor(st);
+  const n = st.p.length / 2;
+  for (let i = 0; i < n; i++) seg(ictx, st, i);
+  finishStroke(ictx, st);
+  if (st.a) arrowHead(ictx, st);
+}
+function arrowHead(ctx, st) {               // points along the last ~2 m of the run
+  const p = st.p, n = p.length / 2;
+  const [x1, y1] = toScreen(p[2 * n - 2], p[2 * n - 1]);
+  let k = n - 2, x0, y0;
+  for (; k >= 0; k--) { [x0, y0] = toScreen(p[2 * k], p[2 * k + 1]); if (Math.hypot(x1 - x0, y1 - y0) > 2 * view.s) break; }
+  if (k < 0) [x0, y0] = toScreen(p[0], p[1]);
+  const a = Math.atan2(y1 - y0, x1 - x0), len = Math.max(12, 2.2 * view.s), sp = 0.45;
+  ctx.fillStyle = COLORS[st.c];
+  ctx.beginPath(); ctx.moveTo(x1 + Math.cos(a) * len * 0.35, y1 + Math.sin(a) * len * 0.35);
+  ctx.lineTo(x1 - Math.cos(a - sp) * len, y1 - Math.sin(a - sp) * len);
+  ctx.lineTo(x1 - Math.cos(a + sp) * len, y1 - Math.sin(a + sp) * len);
+  ctx.closePath(); ctx.fill();
+}
+function redrawInk() {
+  setInkTransform();
+  ictx.clearRect(0, 0, view.w, view.h);
+  for (const st of strokes) drawStroke(st);
+  if (live) drawStroke(live);
+}
+
+// ---------- Input: draw, drag markers, long press for formations, palm rejection ----------
+let live = null, livePointer = null, drag = null, press = null, lifted = null;
+let lastPenTime = -1e9;
+const PEN_GRACE = 1000;
+function isPalm(e) {
+  if (e.pointerType !== 'touch') return false;
+  if (performance.now() - lastPenTime < PEN_GRACE) return true;
+  return Math.max(e.width || 0, e.height || 0) > 44;
+}
+function notePen(e) { if (e.pointerType === 'pen') lastPenTime = performance.now(); }
+function radiusFor(e) {
+  if (e.pointerType === 'pen' && e.pressure > 0) return BASE_W / 2 * (0.55 + e.pressure * 0.9);
+  return BASE_W / 2;
+}
+function local(e) { const r = stage.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; }
+function addPoint(e) {
+  const [x, y] = toPitch(...local(e));
+  const p = live.p, n = p.length / 2;
+  if (n) {
+    const dx = (x - p[2 * n - 2]) * view.s, dy = (y - p[2 * n - 1]) * view.s;
+    if (dx * dx + dy * dy < 1.2) return;
+  }
+  p.push(+x.toFixed(2), +y.toFixed(2));
+  live.r.push(+radiusFor(e).toFixed(3));
+  styleFor(live); seg(ictx, live, n);
+}
+function cancelPress() { if (press) { clearTimeout(press.timer); press = null; } }
+function abandon() { live = null; livePointer = null; drag = null; cancelPress(); redrawInk(); }
+
+const tkey = (t) => t.team * 100 + t.n;
+const tokByKey = (k) => tokens.find((t) => tkey(t) === k);
+stage.addEventListener('pointerdown', (e) => {
+  notePen(e);
+  if (e.target.closest('#menu, #picker') || e.button > 0 || isPalm(e)) return;
+  if (livePointer !== null) {
+    if (e.pointerType === 'pen') abandon(); // pen beats a finger/palm stroke
+    else return;
+  }
+  e.preventDefault();
+  try { stage.setPointerCapture(e.pointerId); } catch (_) {}
+  livePointer = e.pointerId;
+  wakeLock();
+  const [px, py] = local(e);
+  const t = tokenAt(px, py);
+  // On a player: drag draws that player's run (starts at the dot's edge once the finger leaves it).
+  if (t) { live = { c: color, p: [], r: [], a: 1, tk: tkey(t) }; setInkTransform(); }
+  else { live = { c: color, p: [], r: [] }; setInkTransform(); addPoint(e); }
+  press = { x: px, y: py, t, timer: setTimeout(() => {
+    const at = press; press = null;
+    live = null; redrawInk();
+    if (at.t) {                                 // held still on a player: pick it up to move it
+      drag = { t: at.t, saved: snap(), savedStrokes: strokes, moved: false, x0: at.t.x, y0: at.t.y };
+      lifted = at.t; drawTokens();
+      try { navigator.vibrate && navigator.vibrate(12); } catch (_) {}
+    } else {                                    // held still on the pitch: formations
+      livePointer = null;
+      openMenu(at.x, at.y);
+    }
+  }, LONG_PRESS_MS) };
+}, { passive: false });
+function addRunPoint(e) {
+  const tk = tokByKey(live.tk); if (!tk) return;
+  if (!live.p.length) {                         // still inside the dot? wait until the finger leaves it
+    const [px, py] = local(e), [cx, cy] = toScreen(tk.x, tk.y), d = Math.hypot(px - cx, py - cy), r = tokR();
+    if (d <= r) return;
+    const [ex, ey] = toPitch(cx + (px - cx) / d * r, cy + (py - cy) / d * r);
+    live.p.push(+ex.toFixed(2), +ey.toFixed(2)); live.r.push(BASE_W / 2);
+    styleFor(live); seg(ictx, live, 0);
+  }
+  addPoint(e);
+}
+stage.addEventListener('pointermove', (e) => {
+  notePen(e);
+  if (e.pointerId !== livePointer) return;
+  if (press) { const [px, py] = local(e); if (Math.hypot(px - press.x, py - press.y) > LONG_PRESS_SLOP) cancelPress(); }
+  if (drag) {
+    const [x, y] = toPitch(...local(e));
+    drag.t.x = clamp(x, 0.5, L - 0.5); drag.t.y = clamp(y, 0.5, W - 0.5); drag.moved = true;
+    drawTokens(); return;
+  }
+  if (!live) return;
+  const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
+  const list = evs.length ? evs : [e];
+  for (const ce of list) live.a ? addRunPoint(ce) : addPoint(ce);
+}, { passive: true });
+function endStroke(e) {
+  notePen(e);
+  if (e.pointerId !== livePointer) return;
+  livePointer = null; cancelPress();
+  if (drag) {
+    const d = drag; drag = null; lifted = null;
+    if (d.moved) {
+      // the player's runs travel with them
+      const k = tkey(d.t), dx = d.t.x - d.x0, dy = d.t.y - d.y0;
+      strokes = strokes.map((st) => st.tk === k ? { ...st, p: st.p.map((v, i) => +(v + (i % 2 ? dy : dx)).toFixed(2)) } : st);
+      history.push({ t: 'tok', saved: d.saved, strokes: d.savedStrokes }); changed();
+    }
+    drawTokens(); redrawInk();
+    return;
+  }
+  const st = live; live = null;
+  if (!st || !st.p.length || (st.a && st.p.length < 4)) { redrawInk(); return; }
+  if (e.type === 'pointercancel' && e.pointerType === 'touch') { redrawInk(); return; }
+  styleFor(st); finishStroke(ictx, st); if (st.a) arrowHead(ictx, st);
+  strokes.push(st); history.push({ t: 'add' });
+  changed();
+}
+stage.addEventListener('pointerup', endStroke);
+stage.addEventListener('pointercancel', endStroke);
+stage.addEventListener('pointerover', notePen);
+for (const t of ['contextmenu', 'selectstart', 'gesturestart', 'dblclick']) document.addEventListener(t, (e) => e.preventDefault());
+document.addEventListener('touchmove', (e) => e.preventDefault(), { passive: false });
+
+// ---------- Formations ----------
+// Each shape lists [number, back, lat] for our team: "back" = metres behind the anchor toward our own try line,
+// "lat" = metres from the anchor toward the open (wider) side; ABS marks lat as an absolute y from the open-side-far touchline.
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const BACKS = [9, 10, 11, 12, 13, 14, 15];
+const SHAPES = {
+  scrum: {
+    att: [[1,1,-1.6],[2,1,0],[3,1,1.6],[4,2.2,-0.8],[5,2.2,0.8],[6,2.2,-2.3],[7,2.2,2.3],[8,3.4,0],
+          [9,2.5,2.8],[10,9,9],[12,11,15],[13,13,21],[11,14,28],[14,12,-10],[15,20,10]],
+    def: [[1,1,-1.6],[2,1,0],[3,1,1.6],[4,2.2,-0.8],[5,2.2,0.8],[6,2.2,-2.3],[7,2.2,2.3],[8,3.4,0],
+          [9,1,2.8],[10,5.5,8],[12,5.5,14],[13,5.5,20],[11,5.5,27],[14,5.5,-9],[15,22,9]] },
+  penalty: {   // attack: quick tap with pods; defence: retreat 10 m
+    att: [[9,0.3,0.8],[1,2.2,-1.2],[2,2.5,0],[3,2.2,1.2],[4,3,6],[5,3.3,7.5],[6,3,9],[7,3,-5],[8,3,-6.5],
+          [10,8,12],[12,10,18],[13,12,24],[11,13,31],[14,10,-11],[15,20,10]],
+    def: 'line10' },
+  kickoff: {   // anchor = centre of halfway; lat toward the side the coach pressed
+    att: [[10,1,0],[9,0.8,-4],[1,0.8,-10],[2,0.8,-15],[3,0.8,-20],[14,0.8,-28],[4,0.8,6],[5,0.8,10],[6,0.8,14],[7,0.8,18],
+          [8,0.8,23],[11,0.8,29],[12,8,-12],[13,8,8],[15,25,0]],
+    def: [[4,12,10],[1,13,9],[2,13,11],[5,18,18],[3,19,17],[6,19,19],[7,11,22],[8,20,4],[9,17,12],
+          [10,24,0],[12,25,-10],[13,25,-20],[11,32,24],[14,32,-25],[15,38,6]] },
+  drop22: {    // attack: we drop out from our 22; defence: we receive theirs
+    att: [[10,1,0],[9,0.8,-4],[1,0.8,-10],[2,0.8,-15],[3,0.8,-20],[14,0.8,-28],[4,0.8,6],[5,0.8,10],[6,0.8,14],[7,0.8,18],
+          [8,0.8,23],[11,0.8,29],[12,8,-12],[13,8,8],[15,25,0]],
+    def: [[4,10,8],[1,11,7],[2,11,9],[5,14,16],[3,15,15],[6,15,17],[7,9,22],[8,16,2],[9,14,11],
+          [10,20,0],[12,21,-10],[13,21,-20],[11,28,22],[14,28,-24],[15,35,5]] },
+  '1331': {    // pods placed across the field (ABS y), anchor = ruck. Pods are triangles: lead runner, two deeper supports.
+    att: [[6,5,'A6'],[2,4,'A22'],[1,6.5,'A19.5'],[3,6.5,'A24.5'],[5,4,'A48'],[4,6.5,'A45.5'],[7,6.5,'A50.5'],[8,5,'A64'],
+          [9,1.5,0],[10,10,'A35'],[12,14,'A26'],[13,14,'A55'],[11,9,'A3'],[14,9,'A67'],[15,22,'A40']],
+    def: 'line' },
+  '242': {
+    att: [[6,5,'A7'],[8,7,'A10.5'],[2,4,'A32'],[3,4,'A38'],[1,6.5,'A29'],[4,6.5,'A41'],[5,5,'A59.5'],[7,7,'A63'],
+          [9,1.5,0],[10,10,'A35'],[12,14,'A22'],[13,14,'A48'],[11,9,'A3'],[14,9,'A67'],[15,22,'A30']],
+    def: 'line' },
+  boxkick: {   // anchor = ruck; kick goes to the near (blind) touchline, chased by that wing
+    att: [[9,1.5,0.5],[1,0.5,-1.5],[2,0.5,1.5],[3,1,-3],[4,3,4],[5,5,7],[6,3,10],[7,5,13],[8,3,16],
+          [14,0,-15],[13,2,-8],[10,6,6],[12,8,12],[11,5,25],[15,25,5]],
+    def: [[1,1.5,-2],[3,1.5,2],[2,1.5,-5],[4,1.5,5],[5,1.5,8],[6,1.5,-8],[7,1.5,11],[8,1.5,14],[9,4,0],
+          [10,1.5,18],[12,1.5,23],[13,1.5,28],[14,28,-10],[11,25,15],[15,32,0]] },
+  dropgoal: {  // attack: 10 in the pocket behind a protected ruck
+    att: [[9,1,0.5],[1,1,-2],[2,1,2],[3,1.5,-3.5],[4,2,4],[5,2,6],[6,2,-5],[7,2,8],[8,2,10],
+          [10,10,3],[12,11,9],[13,13,15],[11,8,25],[14,8,-12],[15,18,6]],
+    def: 'line' },
+  counter: {   // attack: we kick and chase (anchor = kicker); defence: we field their kick and counter (anchor = catcher)
+    att: [[10,0,0],[9,1.5,-2],[1,-1,-14],[2,-1,-10],[3,-1,-6],[4,-1,-2],[5,-1,2],[6,-1,6],[7,-2,10],[8,-1,14],
+          [12,-3,-8],[13,-3,8],[11,-3,-22],[14,-3,22],[15,10,0]],
+    def: [[15,0,0],[11,-3,-10],[14,-3,10],[10,-8,-4],[12,-10,4],[13,-10,12],[9,-12,0],
+          [1,-22,-10],[2,-22,-4],[3,-22,2],[4,-24,8],[5,-24,14],[6,-18,-14],[7,-16,16],[8,-20,0]] },
+};
+// Lineouts by size: forwards not in the line stand 10 m back with the backs (anchor = mark on the touchline, lat in from touch).
+const LO_LINE = { 7: [1, 4, 3, 6, 5, 8, 7], 5: [1, 4, 3, 5, 6], 4: [1, 4, 3, 5] };
+for (const size of [7, 5, 4]) {
+  const line = LO_LINE[size], spare = [6, 8, 7].filter((n) => !line.includes(n));
+  const slots = line.map((n, i) => [n, 1, 6 + i * 1.3]), end = 6 + (line.length - 1) * 1.3;
+  const spareLat = [14.5, 17, 23];
+  SHAPES['lineout' + size] = {
+    att: [[2, 0.3, -0.6], ...slots, [9, 2.5, end + 2], ...spare.map((n, i) => [n, 10.5, spareLat[i]]),
+          [10, 10, 20], [12, 12, 26], [13, 14, 32], [11, 15, 40], [14, 13, 52], [15, 22, 30]],
+    def: [[2, 2, 2.5], ...slots, [9, 2, end + 2], ...spare.map((n, i) => [n, 10, spareLat[i]]),
+          [10, 10, 20], [12, 10, 26], [13, 10, 32], [11, 10, 40], [14, 24, 52], [15, 24, 28]],
+  };
+}
+// Defensive line across the field from the breakdown: forwards nearest, backs wide, 9 and 15 behind.
+// d = which way this team attacks along x (+1 / -1). Our team uses dir, the opposition -dir.
+function defLine(ax, ay, back, gap, d) {
+  const line = [], nL = Math.round(13 * ay / W), nR = 13 - nL;
+  const side = (n, s) => { const room = (s < 0 ? ay : W - ay) - gap - 3;
+    for (let i = 0; i < n; i++) line.push({ y: ay + s * (gap + (n > 1 ? room * i / (n - 1) : 0)), d: gap + (n > 1 ? room * i / (n - 1) : 0), s }); };
+  side(nL, -1); side(nR, 1);
+  // wings take the outermost slot on each side; everyone else fills from the ruck outward
+  const outer = (sg) => line.filter((p) => p.s === sg).sort((a, b) => b.d - a.d)[0];
+  const wings = [outer(-1), outer(1)].filter(Boolean);
+  while (wings.length < 2) wings.push(line.filter((p) => !wings.includes(p)).sort((a, b) => b.d - a.d)[0]);
+  const rest = line.filter((p) => !wings.includes(p)).sort((a, b) => a.d - b.d);
+  const order = [1, 3, 2, 4, 5, 6, 7, 8, 10, 12, 13];
+  const out = [];
+  const depth = { 1: -0.5, 3: -0.5, 10: 1, 12: 1.5, 13: 2 };      // pillars tight on the ruck, backs a touch deeper
+  rest.forEach((p, i) => out.push([order[i], back + (depth[order[i]] || 0), p.y]));
+  // pendulum: the narrow-side wing drops deep, the open-side wing holds a little deeper than the line
+  const narrowS = ay < W / 2 ? -1 : 1;
+  wings.sort((a, b) => a.y - b.y).forEach((p, i) => out.push([i ? 14 : 11, back + (p.s === narrowS ? 12 : 3), p.y]));
+  out.push([9, back + 5, ay], [15, back + 22, ay < W / 2 ? ay + 12 : ay - 12]);
+  return out.map(([n, b, y]) => ({ n, x: ax - d * b, y }));
+}
+// Squash a shape toward its anchor so every marker stays inside the dead-ball and touch lines.
+function fitIn(pts, ax, ay, d) {
+  const back = Math.max(0, ...pts.map((p) => (ax - p.x) * d)), fwd = Math.max(0, ...pts.map((p) => (p.x - ax) * d));
+  const roomB = (d > 0 ? ax : L - ax) - 1, kx = back > roomB ? roomB / back : 1;
+  const roomF = (d > 0 ? L - ax : ax) - 1, kf = fwd > roomF ? roomF / fwd : 1;
+  const lo = Math.max(0, ...pts.map((p) => ay - p.y)), hi = Math.max(0, ...pts.map((p) => p.y - ay));
+  const kl = lo > 0 && lo > ay - 1 ? Math.max(0, ay - 1) / lo : 1, kh = hi > 0 && hi > W - ay - 1 ? Math.max(0, W - ay - 1) / hi : 1;
+  return pts.map((p) => ({ n: p.n, x: ax + (p.x - ax) * ((p.x - ax) * d < 0 ? kx : kf), y: p.y < ay ? ay + (p.y - ay) * kl : ay + (p.y - ay) * kh }));
+}
+// Where the formation sits, from the press point (snaps set pieces to their legal marks).
+function anchorFor(kind, side, ax, ay) {
+  ax = clamp(ax, IG, L - IG); ay = clamp(ay, 2, W - 2);
+  let o = ay < W / 2 ? 1 : -1;                         // open side = the wider side
+  if (kind.startsWith('lineout')) { ay = ay < W / 2 ? 0 : W; o = ay === 0 ? 1 : -1; }
+  if (kind === 'scrum') ay = clamp(ay, 15, W - 15);    // scrums are set at least 15 m in from touch
+  if (kind === 'kickoff') { o = ay < W / 2 ? -1 : 1; ax = L / 2; ay = W / 2; }
+  if (kind === 'drop22') { const ours = side === 'att'; ax = (ours === (dir > 0)) ? IG + 22 : L - IG - 22; ay = W / 2; o = 1; }
+  return { ax, ay, o };
+}
+function shapePts(kind, side, ax, ay, o, d) {
+  const shape = SHAPES[kind][side];
+  if (shape === 'line') return defLine(ax, ay, 1.5, 1.5, d);
+  if (shape === 'line10') return defLine(ax, ay, 10, 2, d);
+  const room = o > 0 ? W - ay : ay, maxLat = Math.max(...shape.map((p) => typeof p[2] === 'number' ? p[2] : 0));
+  const k = maxLat > room - 2 ? (room - 2) / maxLat : 1;   // squeeze the backs' spread to fit the open side
+  return shape.map(([n, b, lat]) => {
+    let y;
+    if (typeof lat === 'string') y = o > 0 ? +lat.slice(1) : W - +lat.slice(1);
+    else y = ay + o * (lat > 0 && BACKS.includes(n) ? lat * k : lat);
+    return { n, x: ax - d * b, y };
+  });
+}
+// The opposition takes the opposite role in the same situation, facing the other way.
+const OPP_KIND = { '1331': { att: ['1331', 'def'], def: ['1331', 'att'] }, '242': { att: ['242', 'def'] } };
+const KICK_LEN = { counter: 35 };                     // kick & counter: their end of it is where the kick lands
+function buildFormation(kind, side, px, py, withOpp) {
+  const [x0, y0] = toPitch(px, py);
+  const { ax, ay, o } = anchorFor(kind, side, x0, y0);
+  const out = { us: fitIn(shapePts(kind, side, ax, ay, o, dir), ax, ay, dir), them: [] };
+  if (withOpp) {
+    const [k2, s2] = (OPP_KIND[kind] && OPP_KIND[kind][side]) || [kind, side === 'att' ? 'def' : 'att'];
+    const bx = clamp(ax + dir * (KICK_LEN[kind] || 0), IG, L - IG);
+    out.them = fitIn(shapePts(k2, s2, bx, ay, o, -dir), bx, ay, -dir);
+  }
+  return out;
+}
+function placeFormation(kind, side, label) {
+  const f = buildFormation(kind, side, menuAt.x, menuAt.y, showOpp);
+  history.push({ t: 'tok', saved: snap(), strokes });
+  strokes = strokes.map((st) => st.tk != null ? (({ tk, ...rest }) => rest)(st) : st);   // old runs stay, no longer tied to a player
+  const mk = (team) => (p) => ({ n: p.n, team, x: +clamp(p.x, 0.6, L - 0.6).toFixed(2), y: +clamp(p.y, 0.6, W - 0.6).toFixed(2) });
+  tokens = f.us.map(mk(0)).concat(f.them.map(mk(1)));
+  drawTokens(); changed();
+  toast(label);
+}
+
+// ---------- Radial menu ----------
+const MENU = [
+  { k: 'scrum', t: 'Scrum' }, { k: 'lineout', t: 'Lineout' }, { k: 'penalty', t: 'Penalty' },
+  { k: 'kickoff', t: 'Kick-off' }, { k: 'drop22', t: '22 drop-out' }, { k: 'open', t: 'Open play' },
+];
+const SIDES = {
+  scrum: ['Our put-in', 'Their put-in'], penalty: ['Our penalty (tap)', 'Their penalty'],
+  kickoff: ['We kick', 'We receive'], drop22: ['We drop out', 'We receive'],
+};
+let menuAt = null;
+function ringItems(items, hub, title) {
+  // ring radius: fit the ring plus the title above and the toggle below inside the board
+  const R = Math.max(70, Math.min(110, (view.h - 170) / 2, (view.w - 90) / 2));
+  const n = items.length;
+  // keep the whole ring on screen
+  const cx = clamp(menuAt.x, R + 42, view.w - R - 42), cy = clamp(menuAt.y, R + 84, view.h - R - 84);
+  ring.style.left = cx + 'px'; ring.style.top = cy + 'px';
+  ring.innerHTML = '';
+  ring.style.animation = 'none'; void ring.offsetWidth; ring.style.animation = '';
+  items.forEach((it, i) => {
+    const a = -Math.PI / 2 + (2 * Math.PI * i) / n;
+    const b = document.createElement('button');
+    b.textContent = it.t; if (it.cls) b.className = it.cls;
+    b.style.left = Math.cos(a) * R + 'px'; b.style.top = Math.sin(a) * R + 'px';
+    b.addEventListener('click', it.go);
+    ring.appendChild(b);
+  });
+  const h = document.createElement('button');
+  h.className = 'hub'; h.innerHTML = hub.html; h.setAttribute('aria-label', hub.label);
+  h.addEventListener('click', hub.go); ring.appendChild(h);
+  if (title) { const d = document.createElement('div'); d.className = 'title'; d.textContent = title; d.style.top = -(R + 62) + 'px'; ring.appendChild(d); }
+}
+function rootMenu() {
+  ringItems(MENU.map((m) => ({ t: m.t, go: () => m.k === 'open' ? openPlayMenu() : m.k === 'lineout' ? lineoutMenu() : sideMenu(m) })),
+    { html: '<b style="font-size:22px">✕</b>', label: 'Close', go: closeMenu },
+    'Add formation');
+  const t = document.createElement('button');
+  t.className = 'opp' + (showOpp ? ' on' : ''); t.setAttribute('aria-pressed', showOpp);
+  t.innerHTML = '<i></i>Opposition ' + (showOpp ? 'on' : 'off');
+  t.style.top = -parseFloat(ring.querySelector('.title').style.top) + 'px';   // opposite the title
+  t.addEventListener('click', () => { showOpp = !showOpp; changed(); rootMenu(); });
+  ring.appendChild(t);
+}
+function sideMenu(m) {
+  const [a, d] = SIDES[m.k];
+  ringItems([{ t: a, cls: 'att', go: () => { closeMenu(); placeFormation(m.k, 'att', `${m.t}: ${a.toLowerCase()}`); } },
+             { t: d, cls: 'def', go: () => { closeMenu(); placeFormation(m.k, 'def', `${m.t}: ${d.toLowerCase()}`); } }],
+    { html: '‹ Back', label: 'Back', go: rootMenu }, m.t);
+}
+const OPEN = [
+  { k: '1331', t: '1-3-3-1', only: 'att' }, { k: '242', t: '2-4-2', only: 'att' },
+  { k: 'boxkick', t: 'Box kick', sides: ['Our box kick', 'Their box kick'] },
+  { k: 'dropgoal', t: 'Drop goal', sides: ['Our drop goal', 'Defend drop goal'] },
+  { k: 'counter', t: 'Kick & counter', sides: ['We kick & chase', 'We field & counter'] },
+  { k: '1331', t: 'Defence line', only: 'def' },
+];
+function openPlayMenu() {
+  ringItems(OPEN.map((m) => ({ t: m.t, cls: m.only, go: () => {
+      if (m.only) { closeMenu(); placeFormation(m.k, m.only, (m.only === 'att' ? 'Attack: ' : '') + m.t); }
+      else openSideMenu(m);
+    } })),
+    { html: '‹ Back', label: 'Back', go: rootMenu }, 'Open play, from here');
+}
+function openSideMenu(m) {
+  const [a, d] = m.sides;
+  ringItems([{ t: a, cls: 'att', go: () => { closeMenu(); placeFormation(m.k, 'att', a); } },
+             { t: d, cls: 'def', go: () => { closeMenu(); placeFormation(m.k, 'def', d); } }],
+    { html: '‹ Back', label: 'Back', go: openPlayMenu }, m.t);
+}
+let loOurs = true;   // lineout: our throw or theirs (remembered while the app is open)
+function lineoutMenu() {
+  const side = loOurs ? 'att' : 'def', who = loOurs ? 'our throw' : 'their throw';
+  ringItems([[7, 'Full'], [5, '5-man'], [4, '4-man']].map(([n, t]) => ({ t, cls: side,
+      go: () => { closeMenu(); placeFormation('lineout' + n, side, `Lineout ${t.toLowerCase()}: ${who}`); } })),
+    { html: '‹ Back', label: 'Back', go: rootMenu }, 'Lineout');
+  const tg = document.createElement('button');
+  tg.className = 'opp seg'; tg.setAttribute('aria-label', 'Switch between our throw and their throw');
+  tg.innerHTML = `<span class="${loOurs ? 'on' : ''}">Our throw</span><span class="${loOurs ? '' : 'on'}">Their throw</span>`;
+  tg.style.top = -parseFloat(ring.querySelector('.title').style.top) + 'px';
+  tg.addEventListener('click', () => { loOurs = !loOurs; lineoutMenu(); });
+  ring.appendChild(tg);
+}
+function openMenu(x, y) { menuAt = { x, y }; menu.classList.add('open'); rootMenu(); }
+function closeMenu() { menu.classList.remove('open'); ring.innerHTML = ''; }
+menu.querySelector('.dim').addEventListener('click', closeMenu);
+
+// ---------- Tools ----------
+bar.addEventListener('click', (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  closeMenu(); if (b !== fieldBtn) closePicker();
+  if (b.dataset.c) { color = +b.dataset.c; for (const s of bar.querySelectorAll('.swatch')) s.classList.toggle('on', s === b); changed(); }
+  else if (b === undoBtn) undo();
+  else if (b === clearBtn) clearBoard();
+  else if (b === fieldBtn) (picker.classList.contains('open') ? closePicker() : openPicker());
+});
+function undo() {
+  const h = history.pop(); if (!h) return;
+  if (h.t === 'add') strokes.pop();
+  else if (h.t === 'tok') { tokens = h.saved; if (h.strokes) strokes = h.strokes; }
+  else { strokes = h.saved; tokens = h.savedTok; }
+  redrawInk(); drawTokens(); changed();
+}
+function clearBoard() {
+  if (!strokes.length && !tokens.length) return;
+  history.push({ t: 'clear', saved: strokes, savedTok: tokens }); strokes = []; tokens = [];
+  redrawInk(); drawTokens(); changed();
+  toast('Cleared. Tap undo to bring it back');
+}
+let toastT;
+function toast(msg) { const t = document.getElementById('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 1800); }
+
+// ---------- Persistence ----------
+let saveT;
+function changed() {
+  undoBtn.disabled = !history.length; clearBtn.disabled = !strokes.length && !tokens.length;
+  clearTimeout(saveT); saveT = setTimeout(() => { try { localStorage.setItem(STORE, JSON.stringify({ strokes, tokens, color, showOpp, zoom })); } catch (_) {} }, 300);
+}
+try { const d = JSON.parse(localStorage.getItem(STORE) || 'null'); if (d) { strokes = d.strokes || []; tokens = d.tokens || []; color = d.color || 0; showOpp = !!d.showOpp; zoom = d.zoom && isFinite(d.zoom.cx) && isFinite(d.zoom.cy) ? d.zoom : null; } } catch (_) {}
+for (const s of bar.querySelectorAll('.swatch')) s.classList.toggle('on', +s.dataset.c === color);
+
+// ---------- Keep the screen awake while coaching ----------
+let lock = null;
+async function wakeLock() { try { if (!lock && navigator.wakeLock && document.visibilityState === 'visible') { lock = await navigator.wakeLock.request('screen'); lock.addEventListener('release', () => lock = null); } } catch (_) {} }
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') wakeLock(); });
+
+// ---------- Resize / rotate ----------
+let rT; const onResize = () => { cancelAnimationFrame(rT); rT = requestAnimationFrame(layout); };
+window.addEventListener('resize', onResize);
+if (window.visualViewport) visualViewport.addEventListener('resize', onResize);
+layout(); changed();
+
+// test hook
+window.__pb = { toScreen, get zoom() { return zoom; }, get view() { return view; }, get strokes() { return strokes; }, get tokens() { return tokens; }, buildFormation };
+
+// ---------- Offline ----------
+if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
+}
+</script>
+</body>
+</html>
