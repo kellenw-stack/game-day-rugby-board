@@ -53,15 +53,6 @@
   #hint svg { width: 26px; height: 26px; fill: none; stroke: #ffd400; stroke-width: 2.2; flex: none; animation: pulse 1.6s ease-in-out infinite; }
   @keyframes pulse { 50% { transform: scale(.8); } }
   @media (prefers-reduced-motion: reduce) { #hint svg { animation: none; } }
-  /* field picker */
-  #picker { position: absolute; inset: 0; display: none; touch-action: manipulation; }
-  #picker.open { display: grid; place-items: center; }
-  #picker .dim { position: absolute; inset: 0; background: #000a; }
-  #picker .panel { position: relative; display: flex; flex-direction: column; align-items: center; gap: 10px; }
-  #picker .hint { font-size: 14px; }
-  #picker canvas { border-radius: 6px; box-shadow: 0 6px 24px #000a; cursor: pointer; }
-  #fullBtn { width: auto; height: 44px; padding: 0 20px; border-radius: 22px; background: #f4f7f2; color: #14301a; font: 700 15px system-ui, sans-serif; }
-  #field.on { background: #ffd400; color: #14301a; }
   /* radial formation menu */
   #menu { position: absolute; inset: 0; display: none; touch-action: none; }
   #menu.open { display: block; }
@@ -96,10 +87,9 @@
     <canvas id="ink"></canvas>
     <div id="hint" hidden><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r="9" stroke-dasharray="3 3"/></svg>Hold anywhere for formations</div>
     <div id="menu"><div class="dim"></div><div id="ring"></div></div>
-    <div id="picker"><div class="dim"></div><div class="panel"><div class="hint">Tap where to zoom</div><canvas id="mini"></canvas><button id="fullBtn">Full field</button></div></div>
   </div>
   <div id="bar" class="bottom" role="toolbar" aria-label="Drawing tools">
-    <button id="field" aria-label="Change field layout"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="1"/><path d="M12 5v14M7.5 5v14M16.5 5v14" stroke-dasharray="2 2"/></svg></button>
+    <button id="field" aria-label="Back to full field" disabled><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="1"/><path d="M12 5v14M7.5 5v14M16.5 5v14" stroke-dasharray="2 2"/></svg></button>
     <button id="variant" class="txt" aria-label="Rugby variant: 15s, 10s or 7s">15s</button>
     <span class="sep"></span>
     <button class="swatch on" style="--c:#111" data-c="0" aria-label="Black pen (our team)"></button>
@@ -151,8 +141,9 @@ const dir = 1;           // we attack toward the top (portrait) or the right (la
 // pitch metres -> stage CSS px. Portrait: the pitch's +x end is at the top.
 // The board shows either the full field or a zoomed area. Our attack direction never changes:
 // portrait = bottom to top, landscape = left to right. A zoomed view crops both length and width to fit the screen.
-const ZOOM = 2;                 // zoomed views are this many times bigger than the full field
-let zoom = null;                // null = full field, else { cx, cy } centre of the zoomed area in pitch metres
+const MAX_ZOOM = 4;             // pinch up to this many times the full-field size
+let zoom = null;                // null = full field, else { k, cx, cy }: scale and centre of the view in pitch metres
+let base = null;                // board size and full-field fit, kept for pinch updates
 function toScreen(x, y) {
   return view.rot ? [view.ox + (y - view.y0) * view.s, view.oy + (view.x1 - x) * view.s]
                   : [view.ox + (x - view.x0) * view.s, view.oy + (y - view.y0) * view.s];
@@ -192,56 +183,49 @@ function layout() {
     : { left: pl + 'px', top: (pt + sh) + 'px', width: AW + 'px', height: B + 'px' });
   const f = fit(sw, sh);
   const dpr = Math.min(window.devicePixelRatio || 1, 3);
+  base = { sw, sh, f, dpr };
+  for (const c of [pc, tc, ic]) { c.width = Math.round(sw * dpr); c.height = Math.round(sh * dpr); }
+  closeMenu();
+  setView();
+}
+// work out the view from the zoom state (full field, or a scaled window kept on the pitch)
+function setView() {
+  const { sw, sh, f, dpr } = base;
   view = fullView(sw, sh, f, dpr);
   if (zoom) {
-    const s = f.s * ZOOM, A = (f.rot ? sh : sw) / s, C = (f.rot ? sw : sh) / s;   // visible metres along / across
+    const s = f.s * zoom.k, A = (f.rot ? sh : sw) / s, C = (f.rot ? sw : sh) / s;   // visible metres along / across
     const place = (c, ext, max) => ext >= max + 2 ? max / 2 - ext / 2 : clamp(c - ext / 2, -1, max + 1 - ext);
     const a0 = place(zoom.cx, A, L), c0 = place(zoom.cy, C, W);
+    zoom.cx = a0 + A / 2; zoom.cy = c0 + C / 2;          // keep the stored centre inside the pitch too
     view = { s, rot: f.rot, dpr, w: sw, h: sh, ox: 0, oy: 0, x0: a0, x1: a0 + A, y0: c0 };
   }
-  fieldBtn.classList.toggle('on', !!zoom);
-  for (const c of [pc, tc, ic]) { c.width = Math.round(sw * dpr); c.height = Math.round(sh * dpr); }
-  closeMenu(); closePicker();
+  fieldBtn.disabled = !zoom;
   drawPitch(); drawTokens(); redrawInk();
 }
-// name an area of the pitch, from our point of view
-function areaName(x) {
-  return x >= L - IG - 22 ? 'Their 22' : x >= L / 2 ? 'Their half' : x > IG + 22 ? 'Our half' : 'Our 22';
-}
-function setZoom(z) {
-  zoom = z; layout(); changed();
-  toast(z ? `Zoomed: ${areaName(z.cx)}` : 'Full field');
-}
+function resetZoom() { zoom = null; setView(); changed(); toast('Full field'); }
 
-// ---------- Field picker: tap where to zoom, or full field ----------
-const picker = document.getElementById('picker');
-const mini = document.getElementById('mini');
-let miniView = null;
-function openPicker() {
-  closeMenu();
-  const f = fit(view.w * 0.82, view.h * 0.82 - 64);
-  const dpr = view.dpr, saved = view;
-  miniView = fullView(f.rot ? W * f.s : L * f.s, f.rot ? L * f.s : W * f.s, f, dpr);
-  mini.width = Math.round(miniView.w * dpr); mini.height = Math.round(miniView.h * dpr);
-  mini.style.width = miniView.w + 'px'; mini.style.height = miniView.h + 'px';
-  view = miniView; drawPitch(mini.getContext('2d'));
-  if (zoom) {                                   // outline the area being shown now
-    const c = mini.getContext('2d'), C = (saved.rot ? saved.w : saved.h) / saved.s;
-    const [ax, ay] = toScreen(saved.x0, saved.y0), [bx, by] = toScreen(saved.x1, saved.y0 + C);
-    c.setTransform(dpr, 0, 0, dpr, 0, 0); c.strokeStyle = '#ffd400'; c.lineWidth = 3;
-    c.strokeRect(Math.min(ax, bx), Math.min(ay, by), Math.abs(bx - ax), Math.abs(by - ay));
-  }
-  view = saved;
-  picker.classList.add('open');
+// ---------- Pinch to zoom: two fingers zoom and pan; the point under the fingers stays under them ----------
+const touches = new Map();      // active touch pointers -> [x, y] on the board
+let pinch = null, pinchRAF = 0;
+function startPinch() {
+  const [a, b] = [...touches.keys()];
+  const [p, q] = [touches.get(a), touches.get(b)];
+  const mid = [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2];
+  pinch = { a, b, d0: Math.max(20, Math.hypot(p[0] - q[0], p[1] - q[1])), k0: zoom ? zoom.k : 1, P0: toPitch(...mid) };
 }
-function closePicker() { picker.classList.remove('open'); }
-mini.addEventListener('click', (e) => {
-  const r = mini.getBoundingClientRect(), saved = view;
-  view = miniView; const [x, y] = toPitch(e.clientX - r.left, e.clientY - r.top); view = saved;
-  setZoom({ cx: +clamp(x, 0, L).toFixed(1), cy: +clamp(y, 0, W).toFixed(1) });
-});
-document.getElementById('fullBtn').addEventListener('click', () => setZoom(null));
-picker.querySelector('.dim').addEventListener('click', closePicker);
+function updatePinch() {
+  pinchRAF = 0;
+  if (!pinch || !touches.has(pinch.a) || !touches.has(pinch.b)) return;
+  const p = touches.get(pinch.a), q = touches.get(pinch.b);
+  const mid = [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2];
+  const k = clamp(pinch.k0 * Math.hypot(p[0] - q[0], p[1] - q[1]) / pinch.d0, 1, MAX_ZOOM);
+  if (k < 1.05) { zoom = null; setView(); return; }
+  const { sw, sh, f } = base, sc = f.s * k, [X, Y] = pinch.P0;
+  // centre that keeps the pitch point first under the fingers under their midpoint now
+  zoom = f.rot ? { k, cx: X - (sh / 2 - mid[1]) / sc, cy: Y + (sw / 2 - mid[0]) / sc }
+               : { k, cx: X + (sw / 2 - mid[0]) / sc, cy: Y + (sh / 2 - mid[1]) / sc };
+  setView();
+}
 
 // ---------- Pitch rendering ----------
 function drawPitch(c = pctx) {
@@ -392,14 +376,27 @@ function addPoint(e) {
 }
 function cancelPress() { if (press) { clearTimeout(press.timer); press = null; } }
 function abandon() { live = null; livePointer = null; drag = null; cancelPress(); redrawInk(); }
+function cancelGesture() {
+  if (drag) { drag.group.forEach((t, i) => { t.x = drag.starts[i][0]; t.y = drag.starts[i][1]; }); }
+  drag = null; lifted = null; live = null; livePointer = null; cancelPress();
+  drawTokens(); redrawInk();
+}
 
 const tkey = (t) => t.team * 100 + t.n;
 const tokByKey = (k) => tokens.find((t) => tkey(t) === k);
 stage.addEventListener('pointerdown', (e) => {
   notePen(e);
-  if (e.target.closest('#menu, #picker') || e.button > 0 || isPalm(e)) return;
+  if (e.target.closest('#menu') || e.button > 0 || isPalm(e)) return;
+  if (e.pointerType === 'touch') touches.set(e.pointerId, local(e));
+  if (pinch) return;                          // a third finger during a pinch: ignore
   if (livePointer !== null) {
     if (e.pointerType === 'pen') abandon(); // pen beats a finger/palm stroke
+    else if (e.pointerType === 'touch' && touches.size === 2 && touches.has(livePointer)) {
+      // second finger: this is a pinch, not a stroke. Drop whatever the first finger started.
+      cancelGesture(); e.preventDefault();
+      try { stage.setPointerCapture(e.pointerId); } catch (_) {}
+      startPinch(); return;
+    }
     else return;
   }
   e.preventDefault();
@@ -438,6 +435,10 @@ function addRunPoint(e) {
 }
 stage.addEventListener('pointermove', (e) => {
   notePen(e);
+  if (touches.has(e.pointerId)) {
+    touches.set(e.pointerId, local(e));
+    if (pinch && (e.pointerId === pinch.a || e.pointerId === pinch.b)) { if (!pinchRAF) pinchRAF = requestAnimationFrame(updatePinch); return; }
+  }
   if (e.pointerId !== livePointer) return;
   if (press) { const [px, py] = local(e); if (Math.hypot(px - press.x, py - press.y) > LONG_PRESS_SLOP) cancelPress(); }
   if (drag) {
@@ -454,6 +455,8 @@ stage.addEventListener('pointermove', (e) => {
 }, { passive: true });
 function endStroke(e) {
   notePen(e);
+  touches.delete(e.pointerId);
+  if (pinch && (e.pointerId === pinch.a || e.pointerId === pinch.b)) { pinch = null; changed(); return; }
   if (e.pointerId !== livePointer) return;
   livePointer = null; cancelPress();
   if (drag) {
@@ -895,12 +898,12 @@ stage.addEventListener('pointerup', () => hint.classList.remove('faint'));
 // ---------- Tools ----------
 bar.addEventListener('click', (e) => {
   const b = e.target.closest('button'); if (!b) return;
-  closeMenu(); if (b !== fieldBtn) closePicker();
+  closeMenu();
   if (b.dataset.c) { color = +b.dataset.c; for (const s of bar.querySelectorAll('.swatch')) s.classList.toggle('on', s === b); changed(); }
   else if (b === undoBtn) undo();
   else if (b === clearBtn) clearBoard();
   else if (b === variantBtn) cycleVariant();
-  else if (b === fieldBtn) (picker.classList.contains('open') ? closePicker() : openPicker());
+  else if (b === fieldBtn) resetZoom();
 });
 function undo() {
   const h = history.pop(); if (!h) return;
@@ -925,7 +928,7 @@ function changed() {
   undoBtn.disabled = !history.length; clearBtn.disabled = !strokes.length && !tokens.length;
   clearTimeout(saveT); saveT = setTimeout(() => { try { localStorage.setItem(STORE, JSON.stringify({ strokes, tokens, color, showOpp, zoom, variant })); } catch (_) {} }, 300);
 }
-try { const d = JSON.parse(localStorage.getItem(STORE) || 'null'); if (d) { strokes = d.strokes || []; tokens = d.tokens || []; color = d.color || 0; showOpp = !!d.showOpp; zoom = d.zoom && isFinite(d.zoom.cx) && isFinite(d.zoom.cy) ? d.zoom : null; variant = VARIANTS[d.variant] ? d.variant : 15; } } catch (_) {}
+try { const d = JSON.parse(localStorage.getItem(STORE) || 'null'); if (d) { strokes = d.strokes || []; tokens = d.tokens || []; color = d.color || 0; showOpp = !!d.showOpp; zoom = d.zoom && isFinite(d.zoom.cx) && isFinite(d.zoom.cy) ? { k: clamp(+d.zoom.k || 2, 1.05, MAX_ZOOM), cx: d.zoom.cx, cy: d.zoom.cy } : null; variant = VARIANTS[d.variant] ? d.variant : 15; } } catch (_) {}
 for (const s of bar.querySelectorAll('.swatch')) s.classList.toggle('on', +s.dataset.c === color);
 
 // ---------- Keep the screen awake while coaching ----------
@@ -940,7 +943,7 @@ if (window.visualViewport) visualViewport.addEventListener('resize', onResize);
 layout(); changed(); showVariant();
 
 // test hook
-window.__pb = { toScreen, get selected() { return [...selected]; }, tackleAt, get variant() { return variant; }, setVariant(v) { variant = v; showVariant(); }, get zoom() { return zoom; }, get view() { return view; }, get strokes() { return strokes; }, get tokens() { return tokens; }, buildFormation };
+window.__pb = { toScreen, toPitch, get selected() { return [...selected]; }, tackleAt, get variant() { return variant; }, setVariant(v) { variant = v; showVariant(); }, get zoom() { return zoom; }, get view() { return view; }, get strokes() { return strokes; }, get tokens() { return tokens; }, buildFormation };
 
 // ---------- Offline ----------
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
