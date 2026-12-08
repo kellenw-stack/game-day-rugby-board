@@ -1,6 +1,6 @@
-// Offline support. The page itself is fetched network-first (with a short timeout) so fixes reach
-// devices on the next open; everything else is served from cache first. Without a network, all of it comes from cache.
-const VERSION = 'pitchboard-v17';
+// Offline support. Everything, the page included, is served from cache first so the app opens instantly
+// even on a weak sideline signal. The page is refreshed in the background, so a fix shows up on the next open.
+const VERSION = 'pitchboard-v18';
 const FILES = ['./', 'index.html', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(VERSION).then((c) => c.addAll(FILES)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', (e) => {
@@ -11,13 +11,10 @@ self.addEventListener('fetch', (e) => {
   if (req.method !== 'GET' || new URL(req.url).origin !== location.origin) return;
   e.respondWith(caches.open(VERSION).then(async (c) => {
     const hit = await c.match(req, { ignoreSearch: true });
+    if (hit && req.mode !== 'navigate') return hit;            // static files: cache only once stored
     const net = fetch(req).then((r) => { if (r.ok) c.put(req, r.clone()); return r; });
-    if (req.mode === 'navigate') {
-      // page: try the network for up to 3 s, then fall back to the cached copy
-      const timeout = new Promise((res) => setTimeout(() => res(hit), 3000));
-      try { return (await Promise.race([net, hit ? timeout : net])) || hit; } catch (_) { return hit || Response.error(); }
-    }
-    net.catch(() => {});
-    return hit || net;
+    net.catch(() => {});                                        // offline: never an unhandled rejection
+    if (hit) { e.waitUntil(net.catch(() => {})); return hit; }  // page: cached copy now, refresh for next open
+    return net.catch(() => Response.error());
   }));
 });

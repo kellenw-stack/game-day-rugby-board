@@ -325,9 +325,20 @@ function finishStroke(ctx, st) {
 function styleFor(st) { ictx.strokeStyle = COLORS[st.c]; ictx.lineCap = 'round'; ictx.lineJoin = 'round'; }
 function drawStroke(st) {
   styleFor(st);
-  const n = st.p.length / 2;
-  for (let i = 0; i < n; i++) seg(ictx, st, i);
-  finishStroke(ictx, st);
+  const n = st.p.length / 2, r = st.r;
+  if (n > 1 && r.every((v) => v === r[0])) {
+    // even width (any finger stroke): one smoothed path, one stroke() call; same curve as seg() draws live
+    const p = st.p, pts = []; for (let k = 0; k < n; k++) pts.push(toScreen(p[2 * k], p[2 * k + 1]));
+    ictx.lineWidth = r[0] * view.s * 2;
+    ictx.beginPath(); ictx.moveTo(pts[0][0], pts[0][1]);
+    ictx.lineTo((pts[0][0] + pts[1][0]) / 2, (pts[0][1] + pts[1][1]) / 2);
+    for (let k = 2; k < n; k++) { const [x0, y0] = pts[k - 1], [x1, y1] = pts[k]; ictx.quadraticCurveTo(x0, y0, (x0 + x1) / 2, (y0 + y1) / 2); }
+    ictx.lineTo(pts[n - 1][0], pts[n - 1][1]);
+    ictx.stroke();
+  } else {
+    for (let i = 0; i < n; i++) seg(ictx, st, i);
+    finishStroke(ictx, st);
+  }
   if (st.a) arrowHead(ictx, st);
 }
 function arrowHead(ctx, st) {               // points along the last ~2 m of the run
@@ -371,7 +382,7 @@ function addPoint(e) {
   const p = live.p, n = p.length / 2;
   if (n) {
     const dx = (x - p[2 * n - 2]) * view.s, dy = (y - p[2 * n - 1]) * view.s;
-    if (dx * dx + dy * dy < 1.2) return;
+    if (dx * dx + dy * dy < 6.25) return;   // keep a point every ~2.5 px
   }
   p.push(+x.toFixed(2), +y.toFixed(2));
   live.r.push(+radiusFor(e).toFixed(3));
@@ -415,6 +426,7 @@ stage.addEventListener('pointerdown', (e) => {
     const at = press; press = null;
     live = null; redrawInk();
     if (ruckHit(at.x, at.y)) { livePointer = null; openBreakdown(); return; }   // held on the ruck: breakdown options
+    finishAnim();
     if (at.t) {                                 // held still on a player: pick it up (with any other selected players) to move
       const group = selected.has(tkey(at.t)) ? tokens.filter((t) => selected.has(tkey(t))) : [at.t];
       drag = { t: at.t, group, starts: group.map((t) => [t.x, t.y]), saved: snap(), savedStrokes: strokes, moved: false, x0: at.t.x, y0: at.t.y };
@@ -563,7 +575,8 @@ const SHAPES10 = {
              def: [[4,12,10],[1,13,9],[2,13,11],[5,18,16],[3,19,15],[9,17,8],[10,24,0],[12,25,-12],[11,30,22],[14,30,-24]] },
   drop22: { att: KICK10,
             def: [[4,10,8],[1,11,7],[2,11,9],[5,14,14],[3,15,13],[9,14,6],[10,20,0],[12,21,-12],[11,26,20],[14,26,-22]] },
-  '131': { att: [[4,5,'A10'],[1,6.5,'A32'],[2,4,'A35'],[3,6.5,'A38'],[5,5,'A60'],[9,1.5,0],[10,10,'A35'],[12,14,'A25'],[11,9,'A4'],[14,9,'A66']], def: 'line' },
+  // 10s forwards run in pods of 2 (coach feedback): two pods plus the hooker as a link between them
+  '131': { att: [[1,4,'A20'],[4,6,'A23'],[2,5,'A35'],[3,4,'A50'],[5,6,'A47'],[9,1.5,0],[10,10,'A35'],[12,14,'A25'],[11,9,'A4'],[14,9,'A66']], def: 'line' },
   boxkick: { att: [[9,1.5,0.5],[1,0.5,-1.5],[2,0.5,1.5],[3,3,4],[4,5,8],[5,3,12],[14,0,-15],[10,6,6],[12,8,14],[11,5,25]],
              def: [[1,1.5,-2],[3,1.5,2],[2,1.5,-5],[4,1.5,6],[5,1.5,10],[9,4,0],[10,1.5,16],[12,1.5,24],[14,26,-10],[11,24,15]] },
   counter: { att: [[10,0,0],[9,1.5,-2],[1,-1,-12],[2,-1,-6],[3,-1,0],[4,-1,6],[5,-1,12],[12,-3,-20],[11,-3,22],[14,10,0]],
@@ -604,7 +617,7 @@ const VARIANTS = {
         opp: { '1331': { att: ['1331', 'def'], def: ['1331', 'att'] }, '242': { att: ['242', 'def'] } } },
   10: { name: '10s', shapes: SHAPES10, lineouts: [['lineoutFull', 'Full'], ['lineout3', '3-man']],
         line: { order: [1, 3, 2, 4, 5, 10, 12], wings: [11, 14], extra: (b, ay) => [[9, b + 5, ay]] },
-        open: [{ k: '131', t: '1-3-1', only: 'att' },
+        open: [{ k: '131', t: 'Pods of 2', only: 'att' },
                { k: 'boxkick', t: 'Box kick', sides: ['Our box kick', 'Their box kick'] },
                { k: 'counter', t: 'Kick & counter', sides: ['We kick & chase', 'We field & counter'] },
                { k: '131', t: 'Defence line', only: 'def' }],
@@ -690,6 +703,7 @@ function buildFormation(kind, side, px, py, withOpp) {
   return out;
 }
 function placeFormation(kind, side, label) {
+  finishAnim();
   const f = buildFormation(kind, side, menuAt.x, menuAt.y, showOpp);
   history.push({ t: 'tok', ruck, saved: snap(), strokes }); ruck = null;
   strokes = strokes.map((st) => st.tk != null ? (({ tk, ...rest }) => rest)(st) : st);   // old runs stay, no longer tied to a player
@@ -702,6 +716,7 @@ function placeFormation(kind, side, label) {
 
 // ---------- "Tackle here": both teams reorganise around a ruck at the tackle point ----------
 const FWD_MAX = { 15: 8, 10: 5, 7: 3 };
+const POD_SIZE = { 15: 3, 10: 2, 7: 3 };   // 10s run forward pods of 2
 const dist2 = (t, x, y) => (t.x - x) ** 2 + (t.y - y) ** 2;
 // o = { shape, att, def, attTeam, selKeys }: breakdown tweaks; defaults follow the tackle zone.
 const SHAPE_NAMES = { open: 'Open side', split: 'Split', blind: 'Blind side pod', pickgo: 'Pick & go', boxkick: 'Box kick' };
@@ -741,8 +756,8 @@ function tackleAt(tx, ty, o = {}) {
     // forwards guard the ruck and fan out on the open side
     fwds.forEach((t, i) => put(t, 3 + (i % 2) * 1.5, ty + open * Math.min(3 + i * 2.5, roomOf(open))));
   } else {
-    // forwards in pods of up to 3 (triangles); split shares them across both sides, blind sends the first pod short
-    const pods = []; for (let i = 0; i < fwds.length; i += 3) pods.push(fwds.slice(i, i + 3));
+    // forwards in pods (3s as triangles, 2s in 10s); split shares them across both sides, blind sends the first pod short
+    const ps = POD_SIZE[variant], pods = []; for (let i = 0; i < fwds.length; i += ps) pods.push(fwds.slice(i, i + ps));
     const count = { 1: 0, '-1': 0 };
     pods.forEach((pod, i) => {
       const s = shape === 'split' ? (i % 2 ? -open : open) : shape === 'blind' && i === 0 ? -open : open;
@@ -750,7 +765,7 @@ function tackleAt(tx, ty, o = {}) {
       const lat = Math.min(6 + k * 11, room * 0.7);
       const [lead, a, b] = pod;
       put(lead, 4, ty + s * lat);
-      if (a) put(a, 6.2, ty + s * (lat - 2));
+      if (a) put(a, 6.2, ty + s * (b ? lat - 2 : lat + 1.5));
       if (b) put(b, 6.2, ty + s * (lat + 2));
     });
   }
@@ -796,6 +811,7 @@ function tackleAt(tx, ty, o = {}) {
 // The last ruck, so the coach can tweak it from the breakdown ring (cleared by new formations, reset, variant change).
 let ruck = null;   // { tx, ty, attTeam, selKeys, shape, att, def }
 function applyRuck(r, label) {
+  finishAnim();
   const target = tackleAt(r.tx, r.ty, r);
   history.push({ t: 'tok', ruck, saved: snap(), strokes });
   strokes = strokes.map((st) => st.tk != null ? (({ tk, ...rest }) => rest)(st) : st);
@@ -819,16 +835,25 @@ function ruckHit(px, py) {
   return Math.hypot(px - x, py - y) <= Math.max(tokR() * 3, 3.5 * view.s);
 }
 // slide players to their new spots (quick, so the coach can see who went where)
+let anim = null;   // the running slide: { moves, raf }
+// jump any running slide to its end, so a new change never starts from (or saves) halfway positions
+function finishAnim() {
+  if (!anim) return;
+  cancelAnimationFrame(anim.raf);
+  for (const [t, , , x1, y1] of anim.moves) { t.x = x1; t.y = y1; }
+  anim = null; drawTokens();
+}
 function animateTo(target) {
+  finishAnim();
   const moves = [...target].map(([t, [x, y]]) => [t, t.x, t.y, +clamp(x, 0.6, L - 0.6).toFixed(2), +clamp(y, 0.6, W - 0.6).toFixed(2)]);
   const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches, T = reduce ? 0 : 280, t0 = performance.now();
   const step = (now) => {
     const k = T ? Math.min(1, (now - t0) / T) : 1, e = 1 - (1 - k) ** 3;
     for (const [t, x0, y0, x1, y1] of moves) { t.x = k < 1 ? x0 + (x1 - x0) * e : x1; t.y = k < 1 ? y0 + (y1 - y0) * e : y1; }
     drawTokens();
-    if (k < 1) requestAnimationFrame(step); else changed();
+    if (k < 1) anim.raf = requestAnimationFrame(step); else { anim = null; changed(); }
   };
-  requestAnimationFrame(step);
+  anim = { moves, raf: requestAnimationFrame(step) };
 }
 
 // ---------- Radial menu ----------
@@ -977,6 +1002,7 @@ bar.addEventListener('click', (e) => {
   else if (b === variantBtn) cycleVariant();
 });
 function undo() {
+  finishAnim();
   const h = history.pop(); if (!h) return;
   if ('ruck' in h) ruck = h.ruck;
   selected.clear();
@@ -986,6 +1012,7 @@ function undo() {
   redrawInk(); drawTokens(); changed();
 }
 function clearBoard() {
+  finishAnim();
   // Two stages: first tap wipes drawn lines and runs; next tap removes players and returns to the full field.
   if (strokes.length) {
     history.push({ t: 'clear', ruck, saved: strokes, savedTok: tokens, savedZoom: zoom && { ...zoom } }); strokes = [];
