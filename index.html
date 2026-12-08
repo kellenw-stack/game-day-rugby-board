@@ -42,6 +42,15 @@
   #toast { position: absolute; left: 50%; top: 16px; transform: translateX(-50%); background: #000c; padding: 10px 14px;
     border-radius: 20px; opacity: 0; transition: opacity .2s; pointer-events: none; }
   #toast.show { opacity: 1; }
+  /* one-time hint for the long-press menu */
+  #hint { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); display: flex; align-items: center; gap: 10px;
+    background: #000b; color: #fff; padding: 12px 16px; border-radius: 24px; font-size: 15px; pointer-events: none; white-space: nowrap;
+    transition: opacity .3s; }
+  #hint[hidden] { display: none; }
+  #hint.faint { opacity: .25; }
+  #hint svg { width: 26px; height: 26px; fill: none; stroke: #ffd400; stroke-width: 2.2; flex: none; animation: pulse 1.6s ease-in-out infinite; }
+  @keyframes pulse { 50% { transform: scale(.8); } }
+  @media (prefers-reduced-motion: reduce) { #hint svg { animation: none; } }
   /* field picker */
   #picker { position: absolute; inset: 0; display: none; touch-action: manipulation; }
   #picker.open { display: grid; place-items: center; }
@@ -83,6 +92,7 @@
     <canvas id="pitch"></canvas>
     <canvas id="tok"></canvas>
     <canvas id="ink"></canvas>
+    <div id="hint" hidden><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r="9" stroke-dasharray="3 3"/></svg>Hold anywhere for formations</div>
     <div id="menu"><div class="dim"></div><div id="ring"></div></div>
     <div id="picker"><div class="dim"></div><div class="panel"><div class="hint">Tap where to zoom</div><canvas id="mini"></canvas><button id="fullBtn">Full field</button></div></div>
   </div>
@@ -682,9 +692,18 @@ function lineoutMenu() {
   tg.addEventListener('click', () => { loOurs = !loOurs; lineoutMenu(); });
   ring.appendChild(tg);
 }
-function openMenu(x, y) { menuAt = { x, y }; menu.classList.add('open'); rootMenu(); }
+function openMenu(x, y) { hintSeen(); menuAt = { x, y }; menu.classList.add('open'); rootMenu(); }
 function closeMenu() { menu.classList.remove('open'); ring.innerHTML = ''; }
 menu.querySelector('.dim').addEventListener('click', closeMenu);
+
+// ---------- One-time hint: shown until the coach first opens the formation menu ----------
+const hint = document.getElementById('hint');
+const HINT_KEY = 'pitchboard.menuSeen';
+let seen = false; try { seen = localStorage.getItem(HINT_KEY) === '1'; } catch (_) {}
+hint.hidden = seen;
+function hintSeen() { if (!seen) { seen = true; hint.hidden = true; try { localStorage.setItem(HINT_KEY, '1'); } catch (_) {} } }
+stage.addEventListener('pointerdown', () => hint.classList.add('faint'));
+stage.addEventListener('pointerup', () => hint.classList.remove('faint'));
 
 // ---------- Tools ----------
 bar.addEventListener('click', (e) => {
