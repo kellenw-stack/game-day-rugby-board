@@ -293,7 +293,8 @@ function drawTokens() {
   c.font = `700 ${Math.round(r * 1.05)}px system-ui, sans-serif`; c.textAlign = 'center'; c.textBaseline = 'middle';
   for (const t of tokens) {
     const [x, y] = toScreen(t.x, t.y);
-    if (t === lifted) { c.beginPath(); c.arc(x, y, r * 1.9, 0, 7); c.fillStyle = '#ffffff40'; c.fill(); }
+    if (t === lifted || (drag && drag.group && drag.group.includes(t))) { c.beginPath(); c.arc(x, y, r * 1.9, 0, 7); c.fillStyle = '#ffffff40'; c.fill(); }
+    if (selected.has(tkey(t))) { c.beginPath(); c.arc(x, y, r + 4, 0, 7); c.lineWidth = 3.5; c.strokeStyle = '#ffd400'; c.stroke(); }
     c.beginPath(); c.arc(x, y, r, 0, 7);
     c.fillStyle = t.team ? '#e8262b' : '#111'; c.fill();
     c.lineWidth = 2; c.strokeStyle = '#fff'; c.stroke();
@@ -364,6 +365,7 @@ function redrawInk() {
 
 // ---------- Input: draw, drag markers, long press for formations, palm rejection ----------
 let live = null, livePointer = null, drag = null, press = null, lifted = null;
+let selected = new Set();   // keys of selected players (tap a player to toggle)
 let lastPenTime = -1e9;
 const PEN_GRACE = 1000;
 function isPalm(e) {
@@ -412,13 +414,14 @@ stage.addEventListener('pointerdown', (e) => {
   press = { x: px, y: py, t, timer: setTimeout(() => {
     const at = press; press = null;
     live = null; redrawInk();
-    if (at.t) {                                 // held still on a player: pick it up to move it
-      drag = { t: at.t, saved: snap(), savedStrokes: strokes, moved: false, x0: at.t.x, y0: at.t.y };
+    if (at.t) {                                 // held still on a player: pick it up (with any other selected players) to move
+      const group = selected.has(tkey(at.t)) ? tokens.filter((t) => selected.has(tkey(t))) : [at.t];
+      drag = { t: at.t, group, starts: group.map((t) => [t.x, t.y]), saved: snap(), savedStrokes: strokes, moved: false, x0: at.t.x, y0: at.t.y };
       lifted = at.t; drawTokens();
       try { navigator.vibrate && navigator.vibrate(12); } catch (_) {}
     } else {                                    // held still on the pitch: formations
       livePointer = null;
-      openMenu(at.x, at.y);
+      if (selected.size) openActions(at.x, at.y); else openMenu(at.x, at.y);
     }
   }, LONG_PRESS_MS) };
 }, { passive: false });
@@ -439,7 +442,9 @@ stage.addEventListener('pointermove', (e) => {
   if (press) { const [px, py] = local(e); if (Math.hypot(px - press.x, py - press.y) > LONG_PRESS_SLOP) cancelPress(); }
   if (drag) {
     const [x, y] = toPitch(...local(e));
-    drag.t.x = clamp(x, 0.5, L - 0.5); drag.t.y = clamp(y, 0.5, W - 0.5); drag.moved = true;
+    const dx = clamp(x, 0.5, L - 0.5) - drag.x0, dy = clamp(y, 0.5, W - 0.5) - drag.y0;
+    drag.group.forEach((t, i) => { t.x = clamp(drag.starts[i][0] + dx, 0.5, L - 0.5); t.y = clamp(drag.starts[i][1] + dy, 0.5, W - 0.5); });
+    drag.moved = true;
     drawTokens(); return;
   }
   if (!live) return;
@@ -454,15 +459,19 @@ function endStroke(e) {
   if (drag) {
     const d = drag; drag = null; lifted = null;
     if (d.moved) {
-      // the player's runs travel with them
-      const k = tkey(d.t), dx = d.t.x - d.x0, dy = d.t.y - d.y0;
-      strokes = strokes.map((st) => st.tk === k ? { ...st, p: st.p.map((v, i) => +(v + (i % 2 ? dy : dx)).toFixed(2)) } : st);
+      // each player's runs travel with them
+      const moved = new Map(d.group.map((t, i) => [tkey(t), [t.x - d.starts[i][0], t.y - d.starts[i][1]]]));
+      strokes = strokes.map((st) => { const m = moved.get(st.tk); return m ? { ...st, p: st.p.map((v, i) => +(v + m[i % 2]).toFixed(2)) } : st; });
       history.push({ t: 'tok', saved: d.saved, strokes: d.savedStrokes }); changed();
     }
     drawTokens(); redrawInk();
     return;
   }
   const st = live; live = null;
+  if (st && st.a && !st.p.length && e.type === 'pointerup') {   // a tap on a player: select / unselect
+    selected.has(st.tk) ? selected.delete(st.tk) : selected.add(st.tk);
+    drawTokens(); redrawInk(); return;
+  }
   if (!st || !st.p.length || (st.a && st.p.length < 4)) { redrawInk(); return; }
   if (e.type === 'pointercancel' && e.pointerType === 'touch') { redrawInk(); return; }
   styleFor(st); finishStroke(ictx, st); if (st.a) arrowHead(ictx, st);
@@ -605,8 +614,10 @@ const V = () => VARIANTS[variant];
 
 // Defensive line across the field from the breakdown: forwards nearest, backs wide, 9 and 15 behind.
 // d = which way this team attacks along x (+1 / -1). Our team uses dir, the opposition -dir.
-function defLine(ax, ay, back, gap, d) {
-  const cfg = V().line, count = cfg.order.length + cfg.wings.length;
+function defLine(ax, ay, back, gap, d, exclude = []) {
+  const base = V().line, ex = (n) => !exclude.includes(n);
+  const cfg = { order: base.order.filter(ex), wings: base.wings.filter(ex), extra: (b, y) => base.extra(b, y).filter(([n]) => ex(n)) };
+  const count = cfg.order.length + cfg.wings.length;
   const line = [], nL = Math.round(count * ay / W), nR = count - nL;
   const side = (n, s) => { const room = (s < 0 ? ay : W - ay) - gap - 3;
     for (let i = 0; i < n; i++) line.push({ y: ay + s * (gap + (n > 1 ? room * i / (n - 1) : 0)), d: gap + (n > 1 ? room * i / (n - 1) : 0), s }); };
@@ -677,8 +688,101 @@ function placeFormation(kind, side, label) {
   strokes = strokes.map((st) => st.tk != null ? (({ tk, ...rest }) => rest)(st) : st);   // old runs stay, no longer tied to a player
   const mk = (team) => (p) => ({ n: p.n, team, x: +clamp(p.x, 0.6, L - 0.6).toFixed(2), y: +clamp(p.y, 0.6, W - 0.6).toFixed(2) });
   tokens = f.us.map(mk(0)).concat(f.them.map(mk(1)));
+  selected.clear();
   drawTokens(); changed();
   toast(label);
+}
+
+// ---------- "Tackle here": both teams reorganise around a ruck at the tackle point ----------
+const FWD_MAX = { 15: 8, 10: 5, 7: 3 };
+const dist2 = (t, x, y) => (t.x - x) ** 2 + (t.y - y) ** 2;
+function tackleAt(tx, ty) {
+  tx = clamp(tx, IG + 1, L - IG - 1); ty = clamp(ty, 3, W - 3);
+  const sel = tokens.filter((t) => selected.has(tkey(t)));
+  const attTeam = sel.length ? sel[0].team : 0, defTeam = 1 - attTeam;
+  const dA = attTeam === 0 ? dir : -dir;                 // way the attack is going
+  const att = tokens.filter((t) => t.team === attTeam), def = tokens.filter((t) => t.team === defTeam);
+  const isFwd = (n) => n <= FWD_MAX[variant];
+  const target = new Map();                            // token -> [x, y]
+  const put = (t, back, y) => target.set(t, [tx - dA * back, y]);
+
+  // attack ruck: carrier = selected player nearest the tackle; two more selected (then nearest forwards) clean over it
+  const pool = sel.filter((t) => t.team === attTeam && t.n !== 9).sort((a, b) => dist2(a, tx, ty) - dist2(b, tx, ty));
+  const rest = att.filter((t) => !pool.includes(t) && t.n !== 9).sort((a, b) => (isFwd(b.n) - isFwd(a.n)) || dist2(a, tx, ty) - dist2(b, tx, ty));
+  const ruck = pool.concat(rest).slice(0, 3);
+  if (ruck[0]) put(ruck[0], 0.3, ty);
+  if (ruck[1]) put(ruck[1], -0.8, ty - 0.6);
+  if (ruck[2]) put(ruck[2], -0.8, ty + 0.6);
+  const nine = att.find((t) => t.n === 9); if (nine) put(nine, 1.6, ty);
+
+  // attack shape by zone: near a touchline everyone goes to the open side; in the middle third it splits
+  const zone = ty < W / 3 ? 'left' : ty > W * 2 / 3 ? 'right' : 'split';
+  const open = ty < W / 2 ? 1 : -1, roomOf = (o) => (o > 0 ? W - ty : ty) - 2.5;
+  const left = att.filter((t) => !target.has(t));
+  const fwds = left.filter((t) => isFwd(t.n)).sort((a, b) => a.n - b.n);
+  const backs = left.filter((t) => !isFwd(t.n));
+  const sides = zone === 'split' ? [open, -open] : [open];
+  // forwards in pods of up to 3 (triangles), shared across the sides
+  const pods = []; for (let i = 0; i < fwds.length; i += 3) pods.push(fwds.slice(i, i + 3));
+  pods.forEach((pod, i) => {
+    const o = sides[i % sides.length], k = Math.floor(i / sides.length), room = roomOf(o);
+    const lat = Math.min(6 + k * 11, room * 0.7);
+    const [lead, a, b] = pod;
+    put(lead, 4, ty + o * lat);
+    if (a) put(a, 6.2, ty + o * (lat - 2));
+    if (b) put(b, 6.2, ty + o * (lat + 2));
+  });
+  // backs: 10 first receiver on the main side, centres outside, wings on the edges, 15 deep
+  const byN = (n) => backs.find((t) => t.n === n);
+  const main = open, other = -open;
+  const ten = byN(10); if (ten) put(ten, 9, ty + main * Math.min(9, roomOf(main) * 0.4));
+  const centres = [12, 13].map(byN).filter(Boolean);
+  centres.forEach((t, i) => {
+    const o = zone === 'split' && i === 1 ? other : main, room = roomOf(o);
+    const lat = zone === 'split' && i === 1 ? Math.min(14, room * 0.6) : Math.min(16 + i * 8, room * (0.55 + i * 0.15));
+    put(t, 12 + i, ty + o * lat);
+  });
+  const wings = [11, 14].map(byN).filter(Boolean);
+  wings.forEach((t, i) => {
+    // open-side wing on the far edge; the other wing takes the other edge (blind side sits a little shallower)
+    const o = i === 0 ? (zone === 'split' && wings.length === 1 ? other : main) : other, room = roomOf(o);
+    put(t, o === main ? 10 : 8, ty + o * Math.max(4, room));
+  });
+  const fb = byN(15); if (fb) put(fb, 20, ty + main * Math.min(10, roomOf(main) * 0.5));
+  backs.filter((t) => !target.has(t)).forEach((t, i) => put(t, 10 + i, ty + main * Math.min(10 + i * 6, roomOf(main))));
+
+  // defence: the two nearest (forwards first) contest the ruck; the rest set post and pillars and spread
+  if (def.length) {
+    const dD = -dA;
+    const ruckDef = def.slice().sort((a, b) => (isFwd(b.n) - isFwd(a.n)) || dist2(a, tx, ty) - dist2(b, tx, ty)).slice(0, 2);
+    ruckDef.forEach((t, i) => target.set(t, [tx + dA * 1.1, ty + (i ? 0.6 : -0.6)]));
+    const line = defLine(tx, ty, 1.6, 1.6, dD, ruckDef.map((t) => t.n));
+    for (const p of line) { const t = def.find((u) => u.n === p.n && !ruckDef.includes(u)); if (t) target.set(t, [p.x, p.y]); }
+  }
+  return target;
+}
+function doTackle(px, py) {
+  const [tx, ty] = toPitch(px, py);
+  const target = tackleAt(tx, ty);
+  history.push({ t: 'tok', saved: snap(), strokes });
+  strokes = strokes.map((st) => st.tk != null ? (({ tk, ...rest }) => rest)(st) : st);
+  selected.clear();
+  animateTo(target);
+  changed();
+  const z = ty < W / 3 || ty > W * 2 / 3 ? 'attack to the open side' : 'split attack';
+  toast(`Tackle: ruck set, ${z}`);
+}
+// slide players to their new spots (quick, so the coach can see who went where)
+function animateTo(target) {
+  const moves = [...target].map(([t, [x, y]]) => [t, t.x, t.y, +clamp(x, 0.6, L - 0.6).toFixed(2), +clamp(y, 0.6, W - 0.6).toFixed(2)]);
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches, T = reduce ? 0 : 280, t0 = performance.now();
+  const step = (now) => {
+    const k = T ? Math.min(1, (now - t0) / T) : 1, e = 1 - (1 - k) ** 3;
+    for (const [t, x0, y0, x1, y1] of moves) { t.x = k < 1 ? x0 + (x1 - x0) * e : x1; t.y = k < 1 ? y0 + (y1 - y0) * e : y1; }
+    drawTokens();
+    if (k < 1) requestAnimationFrame(step); else changed();
+  };
+  requestAnimationFrame(step);
 }
 
 // ---------- Radial menu ----------
@@ -756,6 +860,17 @@ function lineoutMenu() {
   tg.addEventListener('click', () => { loOurs = !loOurs; lineoutMenu(); });
   ring.appendChild(tg);
 }
+function openActions(x, y) {
+  menuAt = { x, y }; menu.classList.add('open');
+  ringItems([{ t: 'Tackle here', cls: 'att', go: () => { closeMenu(); doTackle(menuAt.x, menuAt.y); } },
+             { t: 'Formations', go: () => rootMenu() }],
+    { html: '<b style="font-size:22px">✕</b>', label: 'Close', go: closeMenu }, `${selected.size} selected`);
+  const t = document.createElement('button');
+  t.className = 'opp'; t.textContent = 'Clear selection';
+  t.style.top = -parseFloat(ring.querySelector('.title').style.top) + 'px';
+  t.addEventListener('click', () => { selected.clear(); drawTokens(); closeMenu(); });
+  ring.appendChild(t);
+}
 function openMenu(x, y) { hintSeen(); menuAt = { x, y }; menu.classList.add('open'); rootMenu(); }
 function closeMenu() { menu.classList.remove('open'); ring.innerHTML = ''; }
 menu.querySelector('.dim').addEventListener('click', closeMenu);
@@ -789,6 +904,7 @@ bar.addEventListener('click', (e) => {
 });
 function undo() {
   const h = history.pop(); if (!h) return;
+  selected.clear();
   if (h.t === 'add') strokes.pop();
   else if (h.t === 'tok') { tokens = h.saved; if (h.strokes) strokes = h.strokes; }
   else { strokes = h.saved; tokens = h.savedTok; }
@@ -796,7 +912,7 @@ function undo() {
 }
 function clearBoard() {
   if (!strokes.length && !tokens.length) return;
-  history.push({ t: 'clear', saved: strokes, savedTok: tokens }); strokes = []; tokens = [];
+  history.push({ t: 'clear', saved: strokes, savedTok: tokens }); strokes = []; tokens = []; selected.clear();
   redrawInk(); drawTokens(); changed();
   toast('Cleared. Tap undo to bring it back');
 }
@@ -824,7 +940,7 @@ if (window.visualViewport) visualViewport.addEventListener('resize', onResize);
 layout(); changed(); showVariant();
 
 // test hook
-window.__pb = { toScreen, get variant() { return variant; }, setVariant(v) { variant = v; showVariant(); }, get zoom() { return zoom; }, get view() { return view; }, get strokes() { return strokes; }, get tokens() { return tokens; }, buildFormation };
+window.__pb = { toScreen, get selected() { return [...selected]; }, tackleAt, get variant() { return variant; }, setVariant(v) { variant = v; showVariant(); }, get zoom() { return zoom; }, get view() { return view; }, get strokes() { return strokes; }, get tokens() { return tokens; }, buildFormation };
 
 // ---------- Offline ----------
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});

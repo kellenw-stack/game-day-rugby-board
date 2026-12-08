@@ -1,6 +1,6 @@
 // Offline support. The page itself is fetched network-first (with a short timeout) so fixes reach
 // devices on the next open; everything else is served from cache first. Without a network, all of it comes from cache.
-const VERSION = 'pitchboard-v12';
+const VERSION = 'pitchboard-v13';
 const FILES = ['./', 'index.html', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(VERSION).then((c) => c.addAll(FILES)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', (e) => {
