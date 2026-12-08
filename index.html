@@ -31,6 +31,8 @@
     width: 48px; height: 48px; border-radius: 50%; display: grid; place-items: center;
     background: var(--btn); color: #fff; touch-action: manipulation; }
   button:active { transform: scale(.92); }
+  button.txt { font: 800 14px/1 system-ui, sans-serif; }
+  #bar.tight button.txt { font-size: 12px; }
   button.swatch { background: var(--c); box-shadow: inset 0 0 0 2px #ffffff40; }
   button.swatch.on { box-shadow: 0 0 0 3px var(--bg), 0 0 0 6px var(--ink-ring); }
   button svg { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
@@ -98,6 +100,7 @@
   </div>
   <div id="bar" class="bottom" role="toolbar" aria-label="Drawing tools">
     <button id="field" aria-label="Change field layout"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="1"/><path d="M12 5v14M7.5 5v14M16.5 5v14" stroke-dasharray="2 2"/></svg></button>
+    <button id="variant" class="txt" aria-label="Rugby variant: 15s, 10s or 7s">15s</button>
     <span class="sep"></span>
     <button class="swatch on" style="--c:#111" data-c="0" aria-label="Black pen (our team)"></button>
     <button class="swatch" style="--c:#e8262b" data-c="1" aria-label="Red pen (opposition)"></button>
@@ -135,6 +138,7 @@ const ictx = ic.getContext('2d');
 const undoBtn = document.getElementById('undo');
 const clearBtn = document.getElementById('clear');
 const fieldBtn = document.getElementById('field');
+const variantBtn = document.getElementById('variant');
 
 let view = { s: 1, ox: 0, oy: 0, rot: false, dpr: 1, w: 0, h: 0 };
 let strokes = [];        // {c, p:[x,y,...], r:[radius...]} in metres
@@ -182,7 +186,7 @@ function layout() {
   const side = fit(AW - B, AH).s > fit(AW, AH - B).s;
   const sw = side ? AW - B : AW, sh = side ? AH : AH - B;
   Object.assign(stage.style, { left: pl + 'px', top: pt + 'px', width: sw + 'px', height: sh + 'px' });
-  bar.className = (side ? 'side' : 'bottom') + ((side ? AH : AW) < 470 ? ' tight' : '');
+  bar.className = (side ? 'side' : 'bottom') + ((side ? AH : AW) < 530 ? ' tight' : '');
   Object.assign(bar.style, side
     ? { left: (pl + sw) + 'px', top: pt + 'px', width: B + 'px', height: AH + 'px' }
     : { left: pl + 'px', top: (pt + sh) + 'px', width: AW + 'px', height: B + 'px' });
@@ -532,26 +536,93 @@ for (const size of [7, 5, 4]) {
           [10, 10, 20], [12, 10, 26], [13, 10, 32], [11, 10, 40], [14, 24, 52], [15, 24, 28]],
   };
 }
+// ---------- 10s and 7s formations (same pitch; fewer players) ----------
+// 10s: forwards 1-5, backs 9, 10, 12 and wings 11, 14.  7s: forwards 1-3, backs 9, 10, 12 and wing 11.
+const KICK10 = [[10,1,0],[9,0.8,-5],[1,0.8,-12],[2,0.8,-20],[14,0.8,-28],[3,0.8,6],[4,0.8,11],[5,0.8,16],[11,0.8,26],[12,8,-8]];
+const SHAPES10 = {
+  scrum: { att: [[1,1,-1.6],[2,1,0],[3,1,1.6],[4,2.2,-0.8],[5,2.2,0.8],[9,2.5,2.8],[10,9,9],[12,11,16],[11,13,26],[14,11,-10]],
+           def: [[1,1,-1.6],[2,1,0],[3,1,1.6],[4,2.2,-0.8],[5,2.2,0.8],[9,1,2.8],[10,5.5,8],[12,5.5,15],[11,5.5,24],[14,18,6]] },
+  penalty: { att: [[9,0.3,0.8],[1,2.2,-1.2],[2,2.5,0],[3,2.2,1.2],[4,3,6],[5,3.3,8],[10,8,12],[12,10,18],[11,12,28],[14,10,-11]], def: 'line10' },
+  kickoff: { att: KICK10,
+             def: [[4,12,10],[1,13,9],[2,13,11],[5,18,16],[3,19,15],[9,17,8],[10,24,0],[12,25,-12],[11,30,22],[14,30,-24]] },
+  drop22: { att: KICK10,
+            def: [[4,10,8],[1,11,7],[2,11,9],[5,14,14],[3,15,13],[9,14,6],[10,20,0],[12,21,-12],[11,26,20],[14,26,-22]] },
+  '131': { att: [[4,5,'A10'],[1,6.5,'A32'],[2,4,'A35'],[3,6.5,'A38'],[5,5,'A60'],[9,1.5,0],[10,10,'A35'],[12,14,'A25'],[11,9,'A4'],[14,9,'A66']], def: 'line' },
+  boxkick: { att: [[9,1.5,0.5],[1,0.5,-1.5],[2,0.5,1.5],[3,3,4],[4,5,8],[5,3,12],[14,0,-15],[10,6,6],[12,8,14],[11,5,25]],
+             def: [[1,1.5,-2],[3,1.5,2],[2,1.5,-5],[4,1.5,6],[5,1.5,10],[9,4,0],[10,1.5,16],[12,1.5,24],[14,26,-10],[11,24,15]] },
+  counter: { att: [[10,0,0],[9,1.5,-2],[1,-1,-12],[2,-1,-6],[3,-1,0],[4,-1,6],[5,-1,12],[12,-3,-20],[11,-3,22],[14,10,0]],
+             def: [[14,0,0],[11,-3,-10],[10,-8,-4],[12,-10,6],[9,-12,0],[1,-22,-8],[2,-22,-2],[3,-22,4],[4,-24,10],[5,-20,-14]] },
+};
+const KICK7 = [[10,1,0],[9,0.8,-8],[1,0.8,6],[2,0.8,10],[3,0.8,14],[12,0.8,-18],[11,0.8,24]];
+const SHAPES7 = {
+  scrum: { att: [[1,1,-1.6],[2,1,0],[3,1,1.6],[9,2.5,2.8],[10,8,8],[12,9,16],[11,10,27]],
+           def: [[1,1,-1.6],[2,1,0],[3,1,1.6],[9,1,2.8],[10,5.5,9],[12,5.5,18],[11,14,10]] },
+  penalty: { att: [[9,0.3,0.8],[1,2.2,-1.5],[2,2.5,0],[3,2.2,1.5],[10,6,8],[12,8,16],[11,9,27]], def: 'line10' },
+  kickoff: { att: KICK7, def: [[1,11,9],[2,11,11],[3,11,13],[9,14,6],[10,20,0],[12,20,-14],[11,24,20]] },
+  drop22: { att: KICK7, def: [[1,10,7],[2,10,9],[3,10,11],[9,12,4],[10,18,0],[12,18,-14],[11,22,18]] },
+  shape7: { att: [[9,1.5,0.5],[2,4,-6],[1,5,7],[3,5,-15],[10,8,12],[12,10,22],[11,11,32]], def: 'line' },
+  counter: { att: [[10,0,0],[9,1.5,-2],[1,-2,-10],[2,-2,0],[3,-2,10],[12,-3,-22],[11,-3,22]],
+             def: [[11,0,0],[12,-4,-10],[10,-8,8],[9,-12,0],[1,-20,-10],[2,-20,0],[3,-20,10]] },
+};
+// lineouts: thrower, players in the line from 6 m in, receiver, the rest 10 m back
+function addLineout(shapes, key, thrower, line, receiver, spare, backsAtt, backsDef) {
+  const slots = line.map((n, i) => [n, 1, 6 + i * 1.3]), end = 6 + (line.length - 1) * 1.3;
+  shapes[key] = {
+    att: [[thrower, 0.3, -0.6], ...slots, [receiver, 2.5, end + 2], ...spare.map((n, i) => [n, 10.5, end + 6 + i * 3]), ...backsAtt],
+    def: [[thrower, 2, 2.5], ...slots, [receiver, 2, end + 2], ...spare.map((n, i) => [n, 10, end + 6 + i * 3]), ...backsDef],
+  };
+}
+addLineout(SHAPES10, 'lineoutFull', 2, [1, 4, 3, 5], 9, [], [[10,10,18],[12,12,25],[11,14,34],[14,12,46]], [[10,10,18],[12,10,25],[11,10,34],[14,22,30]]);
+addLineout(SHAPES10, 'lineout3', 2, [1, 4, 3], 9, [5], [[10,10,20],[12,12,27],[11,14,36],[14,12,48]], [[10,10,20],[12,10,27],[11,10,36],[14,22,30]]);
+addLineout(SHAPES7, 'lineout3', 9, [1, 2, 3], 10, [], [[12,10,20],[11,12,32]], [[12,10,20],[11,18,24]]);
+addLineout(SHAPES7, 'lineout2', 9, [1, 3], 10, [2], [[12,10,22],[11,12,34]], [[12,10,22],[11,18,26]]);
+
+const VARIANTS = {
+  15: { name: '15s', shapes: SHAPES, lineouts: [['lineout7', 'Full'], ['lineout5', '5-man'], ['lineout4', '4-man']],
+        line: { order: [1, 3, 2, 4, 5, 6, 7, 8, 10, 12, 13], wings: [11, 14], extra: (b, ay) => [[9, b + 5, ay], [15, b + 22, ay < W / 2 ? ay + 12 : ay - 12]] },
+        open: [{ k: '1331', t: '1-3-3-1', only: 'att' }, { k: '242', t: '2-4-2', only: 'att' },
+               { k: 'boxkick', t: 'Box kick', sides: ['Our box kick', 'Their box kick'] },
+               { k: 'dropgoal', t: 'Drop goal', sides: ['Our drop goal', 'Defend drop goal'] },
+               { k: 'counter', t: 'Kick & counter', sides: ['We kick & chase', 'We field & counter'] },
+               { k: '1331', t: 'Defence line', only: 'def' }],
+        opp: { '1331': { att: ['1331', 'def'], def: ['1331', 'att'] }, '242': { att: ['242', 'def'] } } },
+  10: { name: '10s', shapes: SHAPES10, lineouts: [['lineoutFull', 'Full'], ['lineout3', '3-man']],
+        line: { order: [1, 3, 2, 4, 5, 10, 12], wings: [11, 14], extra: (b, ay) => [[9, b + 5, ay]] },
+        open: [{ k: '131', t: '1-3-1', only: 'att' },
+               { k: 'boxkick', t: 'Box kick', sides: ['Our box kick', 'Their box kick'] },
+               { k: 'counter', t: 'Kick & counter', sides: ['We kick & chase', 'We field & counter'] },
+               { k: '131', t: 'Defence line', only: 'def' }],
+        opp: { '131': { att: ['131', 'def'], def: ['131', 'att'] } } },
+  7: { name: '7s', shapes: SHAPES7, lineouts: [['lineout3', '3-man'], ['lineout2', '2-man']],
+       line: { order: [1, 3, 2, 10, 12, 11], wings: [], extra: (b, ay) => [[9, b + 8, ay < W / 2 ? ay + 6 : ay - 6]] },
+       open: [{ k: 'shape7', t: 'Attack shape', only: 'att' },
+              { k: 'counter', t: 'Kick & counter', sides: ['We kick & chase', 'We field & counter'] },
+              { k: 'shape7', t: 'Defence line', only: 'def' }],
+       opp: { shape7: { att: ['shape7', 'def'], def: ['shape7', 'att'] } } },
+};
+let variant = 15;
+const V = () => VARIANTS[variant];
+
 // Defensive line across the field from the breakdown: forwards nearest, backs wide, 9 and 15 behind.
 // d = which way this team attacks along x (+1 / -1). Our team uses dir, the opposition -dir.
 function defLine(ax, ay, back, gap, d) {
-  const line = [], nL = Math.round(13 * ay / W), nR = 13 - nL;
+  const cfg = V().line, count = cfg.order.length + cfg.wings.length;
+  const line = [], nL = Math.round(count * ay / W), nR = count - nL;
   const side = (n, s) => { const room = (s < 0 ? ay : W - ay) - gap - 3;
     for (let i = 0; i < n; i++) line.push({ y: ay + s * (gap + (n > 1 ? room * i / (n - 1) : 0)), d: gap + (n > 1 ? room * i / (n - 1) : 0), s }); };
   side(nL, -1); side(nR, 1);
   // wings take the outermost slot on each side; everyone else fills from the ruck outward
   const outer = (sg) => line.filter((p) => p.s === sg).sort((a, b) => b.d - a.d)[0];
-  const wings = [outer(-1), outer(1)].filter(Boolean);
-  while (wings.length < 2) wings.push(line.filter((p) => !wings.includes(p)).sort((a, b) => b.d - a.d)[0]);
+  const wings = cfg.wings.length ? [outer(-1), outer(1)].filter(Boolean) : [];
+  while (wings.length < cfg.wings.length) wings.push(line.filter((p) => !wings.includes(p)).sort((a, b) => b.d - a.d)[0]);
   const rest = line.filter((p) => !wings.includes(p)).sort((a, b) => a.d - b.d);
-  const order = [1, 3, 2, 4, 5, 6, 7, 8, 10, 12, 13];
   const out = [];
   const depth = { 1: -0.5, 3: -0.5, 10: 1, 12: 1.5, 13: 2 };      // pillars tight on the ruck, backs a touch deeper
-  rest.forEach((p, i) => out.push([order[i], back + (depth[order[i]] || 0), p.y]));
+  rest.forEach((p, i) => out.push([cfg.order[i], back + (depth[cfg.order[i]] || 0), p.y]));
   // pendulum: the narrow-side wing drops deep, the open-side wing holds a little deeper than the line
   const narrowS = ay < W / 2 ? -1 : 1;
-  wings.sort((a, b) => a.y - b.y).forEach((p, i) => out.push([i ? 14 : 11, back + (p.s === narrowS ? 12 : 3), p.y]));
-  out.push([9, back + 5, ay], [15, back + 22, ay < W / 2 ? ay + 12 : ay - 12]);
+  wings.sort((a, b) => a.y - b.y).forEach((p, i) => out.push([cfg.wings[i], back + (p.s === narrowS ? 12 : 3), p.y]));
+  out.push(...cfg.extra(back, ay));
   return out.map(([n, b, y]) => ({ n, x: ax - d * b, y }));
 }
 // Squash a shape toward its anchor so every marker stays inside the dead-ball and touch lines.
@@ -574,7 +645,7 @@ function anchorFor(kind, side, ax, ay) {
   return { ax, ay, o };
 }
 function shapePts(kind, side, ax, ay, o, d) {
-  const shape = SHAPES[kind][side];
+  const shape = V().shapes[kind][side];
   if (shape === 'line') return defLine(ax, ay, 1.5, 1.5, d);
   if (shape === 'line10') return defLine(ax, ay, 10, 2, d);
   const room = o > 0 ? W - ay : ay, maxLat = Math.max(...shape.map((p) => typeof p[2] === 'number' ? p[2] : 0));
@@ -587,13 +658,13 @@ function shapePts(kind, side, ax, ay, o, d) {
   });
 }
 // The opposition takes the opposite role in the same situation, facing the other way.
-const OPP_KIND = { '1331': { att: ['1331', 'def'], def: ['1331', 'att'] }, '242': { att: ['242', 'def'] } };
 const KICK_LEN = { counter: 35 };                     // kick & counter: their end of it is where the kick lands
 function buildFormation(kind, side, px, py, withOpp) {
   const [x0, y0] = toPitch(px, py);
   const { ax, ay, o } = anchorFor(kind, side, x0, y0);
   const out = { us: fitIn(shapePts(kind, side, ax, ay, o, dir), ax, ay, dir), them: [] };
   if (withOpp) {
+    const OPP_KIND = V().opp;
     const [k2, s2] = (OPP_KIND[kind] && OPP_KIND[kind][side]) || [kind, side === 'att' ? 'def' : 'att'];
     const bx = clamp(ax + dir * (KICK_LEN[kind] || 0), IG, L - IG);
     out.them = fitIn(shapePts(k2, s2, bx, ay, o, -dir), bx, ay, -dir);
@@ -645,7 +716,7 @@ function ringItems(items, hub, title) {
 function rootMenu() {
   ringItems(MENU.map((m) => ({ t: m.t, go: () => m.k === 'open' ? openPlayMenu() : m.k === 'lineout' ? lineoutMenu() : sideMenu(m) })),
     { html: '<b style="font-size:22px">✕</b>', label: 'Close', go: closeMenu },
-    'Add formation');
+    `Add formation · ${V().name}`);
   const t = document.createElement('button');
   t.className = 'opp' + (showOpp ? ' on' : ''); t.setAttribute('aria-pressed', showOpp);
   t.innerHTML = '<i></i>Opposition ' + (showOpp ? 'on' : 'off');
@@ -659,15 +730,8 @@ function sideMenu(m) {
              { t: d, cls: 'def', go: () => { closeMenu(); placeFormation(m.k, 'def', `${m.t}: ${d.toLowerCase()}`); } }],
     { html: '‹ Back', label: 'Back', go: rootMenu }, m.t);
 }
-const OPEN = [
-  { k: '1331', t: '1-3-3-1', only: 'att' }, { k: '242', t: '2-4-2', only: 'att' },
-  { k: 'boxkick', t: 'Box kick', sides: ['Our box kick', 'Their box kick'] },
-  { k: 'dropgoal', t: 'Drop goal', sides: ['Our drop goal', 'Defend drop goal'] },
-  { k: 'counter', t: 'Kick & counter', sides: ['We kick & chase', 'We field & counter'] },
-  { k: '1331', t: 'Defence line', only: 'def' },
-];
 function openPlayMenu() {
-  ringItems(OPEN.map((m) => ({ t: m.t, cls: m.only, go: () => {
+  ringItems(V().open.map((m) => ({ t: m.t, cls: m.only, go: () => {
       if (m.only) { closeMenu(); placeFormation(m.k, m.only, (m.only === 'att' ? 'Attack: ' : '') + m.t); }
       else openSideMenu(m);
     } })),
@@ -682,9 +746,9 @@ function openSideMenu(m) {
 let loOurs = true;   // lineout: our throw or theirs (remembered while the app is open)
 function lineoutMenu() {
   const side = loOurs ? 'att' : 'def', who = loOurs ? 'our throw' : 'their throw';
-  ringItems([[7, 'Full'], [5, '5-man'], [4, '4-man']].map(([n, t]) => ({ t, cls: side,
-      go: () => { closeMenu(); placeFormation('lineout' + n, side, `Lineout ${t.toLowerCase()}: ${who}`); } })),
-    { html: '‹ Back', label: 'Back', go: rootMenu }, 'Lineout');
+  ringItems(V().lineouts.map(([k, t]) => ({ t, cls: side,
+      go: () => { closeMenu(); placeFormation(k, side, `Lineout ${t.toLowerCase()}: ${who}`); } })),
+    { html: '‹ Back', label: 'Back', go: rootMenu }, `Lineout · ${V().name}`);
   const tg = document.createElement('button');
   tg.className = 'opp seg'; tg.setAttribute('aria-label', 'Switch between our throw and their throw');
   tg.innerHTML = `<span class="${loOurs ? 'on' : ''}">Our throw</span><span class="${loOurs ? '' : 'on'}">Their throw</span>`;
@@ -695,6 +759,14 @@ function lineoutMenu() {
 function openMenu(x, y) { hintSeen(); menuAt = { x, y }; menu.classList.add('open'); rootMenu(); }
 function closeMenu() { menu.classList.remove('open'); ring.innerHTML = ''; }
 menu.querySelector('.dim').addEventListener('click', closeMenu);
+
+// ---------- Rugby variant: 15s, 10s, 7s ----------
+function showVariant() { variantBtn.textContent = V().name; }
+function cycleVariant() {
+  variant = variant === 15 ? 10 : variant === 10 ? 7 : 15;
+  showVariant(); changed();
+  toast(`${V().name}: formations use ${variant} players`);
+}
 
 // ---------- One-time hint: shown until the coach first opens the formation menu ----------
 const hint = document.getElementById('hint');
@@ -712,6 +784,7 @@ bar.addEventListener('click', (e) => {
   if (b.dataset.c) { color = +b.dataset.c; for (const s of bar.querySelectorAll('.swatch')) s.classList.toggle('on', s === b); changed(); }
   else if (b === undoBtn) undo();
   else if (b === clearBtn) clearBoard();
+  else if (b === variantBtn) cycleVariant();
   else if (b === fieldBtn) (picker.classList.contains('open') ? closePicker() : openPicker());
 });
 function undo() {
@@ -734,9 +807,9 @@ function toast(msg) { const t = document.getElementById('toast'); t.textContent 
 let saveT;
 function changed() {
   undoBtn.disabled = !history.length; clearBtn.disabled = !strokes.length && !tokens.length;
-  clearTimeout(saveT); saveT = setTimeout(() => { try { localStorage.setItem(STORE, JSON.stringify({ strokes, tokens, color, showOpp, zoom })); } catch (_) {} }, 300);
+  clearTimeout(saveT); saveT = setTimeout(() => { try { localStorage.setItem(STORE, JSON.stringify({ strokes, tokens, color, showOpp, zoom, variant })); } catch (_) {} }, 300);
 }
-try { const d = JSON.parse(localStorage.getItem(STORE) || 'null'); if (d) { strokes = d.strokes || []; tokens = d.tokens || []; color = d.color || 0; showOpp = !!d.showOpp; zoom = d.zoom && isFinite(d.zoom.cx) && isFinite(d.zoom.cy) ? d.zoom : null; } } catch (_) {}
+try { const d = JSON.parse(localStorage.getItem(STORE) || 'null'); if (d) { strokes = d.strokes || []; tokens = d.tokens || []; color = d.color || 0; showOpp = !!d.showOpp; zoom = d.zoom && isFinite(d.zoom.cx) && isFinite(d.zoom.cy) ? d.zoom : null; variant = VARIANTS[d.variant] ? d.variant : 15; } } catch (_) {}
 for (const s of bar.querySelectorAll('.swatch')) s.classList.toggle('on', +s.dataset.c === color);
 
 // ---------- Keep the screen awake while coaching ----------
@@ -748,10 +821,10 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 let rT; const onResize = () => { cancelAnimationFrame(rT); rT = requestAnimationFrame(layout); };
 window.addEventListener('resize', onResize);
 if (window.visualViewport) visualViewport.addEventListener('resize', onResize);
-layout(); changed();
+layout(); changed(); showVariant();
 
 // test hook
-window.__pb = { toScreen, get zoom() { return zoom; }, get view() { return view; }, get strokes() { return strokes; }, get tokens() { return tokens; }, buildFormation };
+window.__pb = { toScreen, get variant() { return variant; }, setVariant(v) { variant = v; showVariant(); }, get zoom() { return zoom; }, get view() { return view; }, get strokes() { return strokes; }, get tokens() { return tokens; }, buildFormation };
 
 // ---------- Offline ----------
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
