@@ -75,6 +75,7 @@
   #ring button.opp:active { transform: translate(-50%, -50%) scale(.94); }
   #ring button.seg { padding: 4px; gap: 2px; }
   #ring button.seg span { padding: 8px 12px; border-radius: 16px; opacity: .6; }
+  #ring button.seg span.lbl { opacity: .85; padding: 8px 6px 8px 10px; font-weight: 600; }
   #ring button.seg span.on { background: #f4f7f2; color: #111; opacity: 1; }
   #ring .title { position: absolute; transform: translate(-50%, -50%); white-space: nowrap; color: #fff; font-weight: 700;
     font-size: 14px; background: #000a; padding: 6px 10px; border-radius: 14px; pointer-events: none; }
@@ -271,6 +272,11 @@ function drawTokens() {
   c.setTransform(view.dpr, 0, 0, view.dpr, 0, 0);
   c.clearRect(0, 0, view.w, view.h);
   const r = tokR();
+  if (ruck) {                                   // breakdown marker: hold it to change the ruck
+    const [x, y] = toScreen(ruck.tx, ruck.ty);
+    c.beginPath(); c.arc(x, y, Math.max(r * 2.6, 3 * view.s), 0, 7);
+    c.setLineDash([5, 5]); c.lineWidth = 2; c.strokeStyle = '#ffd400cc'; c.stroke(); c.setLineDash([]);
+  }
   c.font = `700 ${Math.round(r * 1.05)}px system-ui, sans-serif`; c.textAlign = 'center'; c.textBaseline = 'middle';
   for (const t of tokens) {
     const [x, y] = toScreen(t.x, t.y);
@@ -408,6 +414,7 @@ stage.addEventListener('pointerdown', (e) => {
   press = { x: px, y: py, t, timer: setTimeout(() => {
     const at = press; press = null;
     live = null; redrawInk();
+    if (ruckHit(at.x, at.y)) { livePointer = null; openBreakdown(); return; }   // held on the ruck: breakdown options
     if (at.t) {                                 // held still on a player: pick it up (with any other selected players) to move
       const group = selected.has(tkey(at.t)) ? tokens.filter((t) => selected.has(tkey(t))) : [at.t];
       drag = { t: at.t, group, starts: group.map((t) => [t.x, t.y]), saved: snap(), savedStrokes: strokes, moved: false, x0: at.t.x, y0: at.t.y };
@@ -415,7 +422,7 @@ stage.addEventListener('pointerdown', (e) => {
       try { navigator.vibrate && navigator.vibrate(12); } catch (_) {}
     } else {                                    // held still on the pitch: formations
       livePointer = null;
-      if (selected.size) openActions(at.x, at.y); else openMenu(at.x, at.y);
+      if (ruckHit(at.x, at.y)) openBreakdown(); else if (selected.size) openActions(at.x, at.y); else openMenu(at.x, at.y);
     }
   }, LONG_PRESS_MS) };
 }, { passive: false });
@@ -462,7 +469,7 @@ function endStroke(e) {
       // each player's runs travel with them
       const moved = new Map(d.group.map((t, i) => [tkey(t), [t.x - d.starts[i][0], t.y - d.starts[i][1]]]));
       strokes = strokes.map((st) => { const m = moved.get(st.tk); return m ? { ...st, p: st.p.map((v, i) => +(v + m[i % 2]).toFixed(2)) } : st; });
-      history.push({ t: 'tok', saved: d.saved, strokes: d.savedStrokes }); changed();
+      history.push({ t: 'tok', ruck, saved: d.saved, strokes: d.savedStrokes }); changed();
     }
     drawTokens(); redrawInk();
     return;
@@ -684,7 +691,7 @@ function buildFormation(kind, side, px, py, withOpp) {
 }
 function placeFormation(kind, side, label) {
   const f = buildFormation(kind, side, menuAt.x, menuAt.y, showOpp);
-  history.push({ t: 'tok', saved: snap(), strokes });
+  history.push({ t: 'tok', ruck, saved: snap(), strokes }); ruck = null;
   strokes = strokes.map((st) => st.tk != null ? (({ tk, ...rest }) => rest)(st) : st);   // old runs stay, no longer tied to a player
   const mk = (team) => (p) => ({ n: p.n, team, x: +clamp(p.x, 0.6, L - 0.6).toFixed(2), y: +clamp(p.y, 0.6, W - 0.6).toFixed(2) });
   tokens = f.us.map(mk(0)).concat(f.them.map(mk(1)));
@@ -696,81 +703,120 @@ function placeFormation(kind, side, label) {
 // ---------- "Tackle here": both teams reorganise around a ruck at the tackle point ----------
 const FWD_MAX = { 15: 8, 10: 5, 7: 3 };
 const dist2 = (t, x, y) => (t.x - x) ** 2 + (t.y - y) ** 2;
-function tackleAt(tx, ty) {
+// o = { shape, att, def, attTeam, selKeys }: breakdown tweaks; defaults follow the tackle zone.
+const SHAPE_NAMES = { open: 'Open side', split: 'Split', blind: 'Blind side pod', pickgo: 'Pick & go', boxkick: 'Box kick' };
+const zoneOf = (ty) => ty < W / 3 ? 'left' : ty > W * 2 / 3 ? 'right' : 'split';
+function tackleAt(tx, ty, o = {}) {
   tx = clamp(tx, IG + 1, L - IG - 1); ty = clamp(ty, 3, W - 3);
-  const sel = tokens.filter((t) => selected.has(tkey(t)));
-  const attTeam = sel.length ? sel[0].team : 0, defTeam = 1 - attTeam;
+  const sel = o.selKeys ? tokens.filter((t) => o.selKeys.includes(tkey(t))) : tokens.filter((t) => selected.has(tkey(t)));
+  const attTeam = o.attTeam != null ? o.attTeam : sel.length ? sel[0].team : 0, defTeam = 1 - attTeam;
+  const zone = zoneOf(ty);
+  const shape = o.shape || (zone === 'split' ? 'split' : 'open');
+  const nAtt = o.att || 3, nDef = o.def != null ? o.def : 2;
   const dA = attTeam === 0 ? dir : -dir;                 // way the attack is going
   const att = tokens.filter((t) => t.team === attTeam), def = tokens.filter((t) => t.team === defTeam);
   const isFwd = (n) => n <= FWD_MAX[variant];
   const target = new Map();                            // token -> [x, y]
   const put = (t, back, y) => target.set(t, [tx - dA * back, y]);
 
-  // attack ruck: carrier = selected player nearest the tackle; two more selected (then nearest forwards) clean over it
+  // attack ruck: carrier = selected player nearest the tackle; the next selected (then nearest forwards) clean over it
   const pool = sel.filter((t) => t.team === attTeam && t.n !== 9).sort((a, b) => dist2(a, tx, ty) - dist2(b, tx, ty));
   const rest = att.filter((t) => !pool.includes(t) && t.n !== 9).sort((a, b) => (isFwd(b.n) - isFwd(a.n)) || dist2(a, tx, ty) - dist2(b, tx, ty));
-  const ruck = pool.concat(rest).slice(0, 3);
+  const ruck = pool.concat(rest).slice(0, nAtt);
   if (ruck[0]) put(ruck[0], 0.3, ty);
   if (ruck[1]) put(ruck[1], -0.8, ty - 0.6);
   if (ruck[2]) put(ruck[2], -0.8, ty + 0.6);
-  const nine = att.find((t) => t.n === 9); if (nine) put(nine, 1.6, ty);
+  if (ruck[3]) put(ruck[3], -1.8, ty);
+  const open = ty < W / 2 ? 1 : -1, roomOf = (s) => Math.max(1, (s > 0 ? W - ty : ty) - 2.5);
+  const nine = att.find((t) => t.n === 9);
+  if (nine) shape === 'boxkick' ? put(nine, 2.8, ty - open * 0.8) : put(nine, 1.6, ty);
 
-  // attack shape by zone: near a touchline everyone goes to the open side; in the middle third it splits
-  const zone = ty < W / 3 ? 'left' : ty > W * 2 / 3 ? 'right' : 'split';
-  const open = ty < W / 2 ? 1 : -1, roomOf = (o) => (o > 0 ? W - ty : ty) - 2.5;
   const left = att.filter((t) => !target.has(t));
   const fwds = left.filter((t) => isFwd(t.n)).sort((a, b) => a.n - b.n);
   const backs = left.filter((t) => !isFwd(t.n));
-  const sides = zone === 'split' ? [open, -open] : [open];
-  // forwards in pods of up to 3 (triangles), shared across the sides
-  const pods = []; for (let i = 0; i < fwds.length; i += 3) pods.push(fwds.slice(i, i + 3));
-  pods.forEach((pod, i) => {
-    const o = sides[i % sides.length], k = Math.floor(i / sides.length), room = roomOf(o);
-    const lat = Math.min(6 + k * 11, room * 0.7);
-    const [lead, a, b] = pod;
-    put(lead, 4, ty + o * lat);
-    if (a) put(a, 6.2, ty + o * (lat - 2));
-    if (b) put(b, 6.2, ty + o * (lat + 2));
-  });
-  // backs: 10 first receiver on the main side, centres outside, wings on the edges, 15 deep
+  if (shape === 'pickgo') {
+    // close carriers stacked tight either side of the ruck
+    fwds.forEach((t, i) => { const s = i % 2 ? -open : open, k = Math.floor(i / 2); put(t, 2.4 + k * 1.5, ty + s * Math.min(1.8 + k * 0.6, roomOf(s))); });
+  } else if (shape === 'boxkick') {
+    // forwards guard the ruck and fan out on the open side
+    fwds.forEach((t, i) => put(t, 3 + (i % 2) * 1.5, ty + open * Math.min(3 + i * 2.5, roomOf(open))));
+  } else {
+    // forwards in pods of up to 3 (triangles); split shares them across both sides, blind sends the first pod short
+    const pods = []; for (let i = 0; i < fwds.length; i += 3) pods.push(fwds.slice(i, i + 3));
+    const count = { 1: 0, '-1': 0 };
+    pods.forEach((pod, i) => {
+      const s = shape === 'split' ? (i % 2 ? -open : open) : shape === 'blind' && i === 0 ? -open : open;
+      const k = count[s]++, room = roomOf(s);
+      const lat = Math.min(6 + k * 11, room * 0.7);
+      const [lead, a, b] = pod;
+      put(lead, 4, ty + s * lat);
+      if (a) put(a, 6.2, ty + s * (lat - 2));
+      if (b) put(b, 6.2, ty + s * (lat + 2));
+    });
+  }
   const byN = (n) => backs.find((t) => t.n === n);
-  const main = open, other = -open;
-  const ten = byN(10); if (ten) put(ten, 9, ty + main * Math.min(9, roomOf(main) * 0.4));
-  const centres = [12, 13].map(byN).filter(Boolean);
-  centres.forEach((t, i) => {
-    const o = zone === 'split' && i === 1 ? other : main, room = roomOf(o);
-    const lat = zone === 'split' && i === 1 ? Math.min(14, room * 0.6) : Math.min(16 + i * 8, room * (0.55 + i * 0.15));
-    put(t, 12 + i, ty + o * lat);
-  });
-  const wings = [11, 14].map(byN).filter(Boolean);
-  wings.forEach((t, i) => {
-    // open-side wing on the far edge; the other wing takes the other edge (blind side sits a little shallower)
-    const o = i === 0 ? (zone === 'split' && wings.length === 1 ? other : main) : other, room = roomOf(o);
-    put(t, o === main ? 10 : 8, ty + o * Math.max(4, room));
-  });
-  const fb = byN(15); if (fb) put(fb, 20, ty + main * Math.min(10, roomOf(main) * 0.5));
+  const main = open, other = -open, deep = shape === 'pickgo' ? 4 : 0;
+  const centres = [12, 13].map(byN).filter(Boolean), wings = [11, 14].map(byN).filter(Boolean);
+  const ten = byN(10), fb = byN(15);
+  if (shape === 'boxkick') {
+    // chasers level with the kick on the open side, short-side wing up on the blind side, 15 back to cover
+    if (ten) put(ten, 8, ty + main * Math.min(5, roomOf(main) * 0.3));
+    centres.forEach((t, i) => put(t, 4, ty + main * Math.min(12 + i * 6, roomOf(main) * (0.5 + i * 0.2))));
+    wings.forEach((t, i) => { const s = i === 0 ? main : other;
+      put(t, 3, ty + s * (s === main ? Math.max(4, Math.min(26, roomOf(main))) : Math.max(1, Math.min(8, roomOf(other))))); });
+    if (fb) put(fb, 25, ty + main * Math.min(8, roomOf(main) * 0.4));
+  } else {
+    // backs: 10 first receiver on the main side, centres outside, wings on the edges, 15 deep
+    if (ten) put(ten, 9 + deep, ty + main * Math.min(9, roomOf(main) * 0.4));
+    centres.forEach((t, i) => {
+      const s = shape === 'split' && i === 1 ? other : main, room = roomOf(s);
+      const lat = shape === 'split' && i === 1 ? Math.min(14, room * 0.6) : Math.min(16 + i * 8, room * (0.55 + i * 0.15));
+      put(t, 12 + i + deep, ty + s * lat);
+    });
+    wings.forEach((t, i) => {
+      // open-side wing on the far edge; the other wing takes the other edge (blind side sits a little shallower)
+      const s = i === 0 ? (shape === 'split' && wings.length === 1 ? other : main) : other, room = roomOf(s);
+      put(t, (s === main ? 10 : 8) + deep, ty + s * Math.max(4, room));
+    });
+    if (fb) put(fb, 20 + deep, ty + main * Math.min(10, roomOf(main) * 0.5));
+  }
   backs.filter((t) => !target.has(t)).forEach((t, i) => put(t, 10 + i, ty + main * Math.min(10 + i * 6, roomOf(main))));
 
-  // defence: the two nearest (forwards first) contest the ruck; the rest set post and pillars and spread
+  // defence: nDef contest the ruck (forwards first: 1 = jackal over the ball, 2 = two over it, 0 = all fold);
+  // the rest set post and pillars and spread
   if (def.length) {
     const dD = -dA;
-    const ruckDef = def.slice().sort((a, b) => (isFwd(b.n) - isFwd(a.n)) || dist2(a, tx, ty) - dist2(b, tx, ty)).slice(0, 2);
-    ruckDef.forEach((t, i) => target.set(t, [tx + dA * 1.1, ty + (i ? 0.6 : -0.6)]));
+    const ruckDef = def.slice().sort((a, b) => (isFwd(b.n) - isFwd(a.n)) || dist2(a, tx, ty) - dist2(b, tx, ty)).slice(0, nDef);
+    ruckDef.forEach((t, i) => target.set(t, nDef === 1 ? [tx + dA * 0.7, ty] : [tx + dA * 1.1, ty + (i ? 0.6 : -0.6)]));
     const line = defLine(tx, ty, 1.6, 1.6, dD, ruckDef.map((t) => t.n));
     for (const p of line) { const t = def.find((u) => u.n === p.n && !ruckDef.includes(u)); if (t) target.set(t, [p.x, p.y]); }
   }
   return target;
 }
-function doTackle(px, py) {
-  const [tx, ty] = toPitch(px, py);
-  const target = tackleAt(tx, ty);
-  history.push({ t: 'tok', saved: snap(), strokes });
+// The last ruck, so the coach can tweak it from the breakdown ring (cleared by new formations, reset, variant change).
+let ruck = null;   // { tx, ty, attTeam, selKeys, shape, att, def }
+function applyRuck(r, label) {
+  const target = tackleAt(r.tx, r.ty, r);
+  history.push({ t: 'tok', ruck, saved: snap(), strokes });
   strokes = strokes.map((st) => st.tk != null ? (({ tk, ...rest }) => rest)(st) : st);
-  selected.clear();
-  animateTo(target);
-  changed();
-  const z = ty < W / 3 || ty > W * 2 / 3 ? 'attack to the open side' : 'split attack';
-  toast(`Tackle: ruck set, ${z}`);
+  ruck = r; selected.clear();
+  animateTo(target); changed();
+  if (label) toast(label);
+}
+function doTackle(px, py) {
+  const [x, y] = toPitch(px, py);
+  const tx = clamp(x, IG + 1, L - IG - 1), ty = clamp(y, 3, W - 3);
+  const sel = tokens.filter((t) => selected.has(tkey(t)));
+  const r = { tx, ty, attTeam: sel.length ? sel[0].team : 0, selKeys: sel.map(tkey),
+              shape: zoneOf(ty) === 'split' ? 'split' : 'open', att: 3, def: 2 };
+  applyRuck(r, `Tackle: ruck set, ${r.shape === 'split' ? 'split attack' : 'attack to the open side'}`);
+  openBreakdown();
+}
+// long press within a few metres of the ruck reopens the breakdown ring
+function ruckHit(px, py) {
+  if (!ruck) return false;
+  const [x, y] = toScreen(ruck.tx, ruck.ty);
+  return Math.hypot(px - x, py - y) <= Math.max(tokR() * 3, 3.5 * view.s);
 }
 // slide players to their new spots (quick, so the coach can see who went where)
 function animateTo(target) {
@@ -795,12 +841,12 @@ const SIDES = {
   kickoff: ['We kick', 'We receive'], drop22: ['We drop out', 'We receive'],
 };
 let menuAt = null;
-function ringItems(items, hub, title) {
+function ringItems(items, hub, title, below = 0) {
   // ring radius: fit the ring plus the title above and the toggle below inside the board
   const R = Math.max(70, Math.min(110, (view.h - 170) / 2, (view.w - 90) / 2));
   const n = items.length;
   // keep the whole ring on screen
-  const cx = clamp(menuAt.x, R + 42, view.w - R - 42), cy = clamp(menuAt.y, R + 84, view.h - R - 84);
+  const cx = clamp(menuAt.x, R + 42, view.w - R - 42), cy = clamp(menuAt.y, R + 84, view.h - R - 84 - below);
   ring.style.left = cx + 'px'; ring.style.top = cy + 'px';
   ring.innerHTML = '';
   ring.style.animation = 'none'; void ring.offsetWidth; ring.style.animation = '';
@@ -871,6 +917,35 @@ function openActions(x, y) {
   t.addEventListener('click', () => { selected.clear(); drawTokens(); closeMenu(); });
   ring.appendChild(t);
 }
+function shapesFor(ty) {
+  const z = zoneOf(ty), blindRoom = ty < W / 2 ? ty : W - ty;
+  return ['open', 'split', 'blind', 'pickgo', 'boxkick'].filter((k) => (k !== 'split' || z === 'split') && (k !== 'blind' || blindRoom >= 8));
+}
+function openBreakdown() {
+  if (!ruck) return;
+  const r = ruck, [x, y] = toScreen(r.tx, r.ty);
+  menuAt = { x, y }; menu.classList.add('open');
+  const hasDef = tokens.some((t) => t.team !== r.attTeam);
+  ringItems(shapesFor(r.ty).map((k) => ({ t: SHAPE_NAMES[k], cls: k === r.shape ? 'att' : '',
+      go: () => { if (k !== r.shape) applyRuck({ ...r, shape: k }, `Breakdown: ${SHAPE_NAMES[k].toLowerCase()}`); openBreakdown(); } })),
+    { html: '<b style="font-size:22px">✕</b>', label: 'Close', go: closeMenu }, `Breakdown · ${SHAPE_NAMES[r.shape]}`, hasDef ? 46 : 0);
+  document.getElementById('toast').classList.remove('show');   // the title says what changed
+  const top = -parseFloat(ring.querySelector('.title').style.top);
+  const seg = (lbl, key, vals, dy) => {
+    const b = document.createElement('button');
+    b.className = 'opp seg'; b.style.top = (top + dy) + 'px';
+    b.setAttribute('aria-label', lbl);
+    b.innerHTML = `<span class="lbl">${lbl}</span>` + vals.map((v) => `<span data-v="${v}" class="${r[key] === v ? 'on' : ''}">${v}</span>`).join('');
+    b.addEventListener('click', (e) => {
+      const sp = e.target.closest('span[data-v]'); if (!sp) return;
+      const v = +sp.dataset.v; if (v === r[key]) return;
+      applyRuck({ ...r, [key]: v }, `${lbl}: ${v}`); openBreakdown();
+    });
+    ring.appendChild(b);
+  };
+  seg('Attack in ruck', 'att', [2, 3, 4], 0);
+  if (hasDef) seg('Defence in ruck', 'def', [0, 1, 2], 46);
+}
 function openMenu(x, y) { hintSeen(); menuAt = { x, y }; menu.classList.add('open'); rootMenu(); }
 function closeMenu() { menu.classList.remove('open'); ring.innerHTML = ''; }
 menu.querySelector('.dim').addEventListener('click', closeMenu);
@@ -879,7 +954,7 @@ menu.querySelector('.dim').addEventListener('click', closeMenu);
 function showVariant() { variantBtn.textContent = V().name; }
 function cycleVariant() {
   variant = variant === 15 ? 10 : variant === 10 ? 7 : 15;
-  showVariant(); changed();
+  ruck = null; showVariant(); changed();
   toast(`${V().name}: formations use ${variant} players`);
 }
 
@@ -903,6 +978,7 @@ bar.addEventListener('click', (e) => {
 });
 function undo() {
   const h = history.pop(); if (!h) return;
+  if ('ruck' in h) ruck = h.ruck;
   selected.clear();
   if (h.t === 'add') strokes.pop();
   else if (h.t === 'tok') { tokens = h.saved; if (h.strokes) strokes = h.strokes; }
@@ -912,13 +988,13 @@ function undo() {
 function clearBoard() {
   // Two stages: first tap wipes drawn lines and runs; next tap removes players and returns to the full field.
   if (strokes.length) {
-    history.push({ t: 'clear', saved: strokes, savedTok: tokens, savedZoom: zoom && { ...zoom } }); strokes = [];
+    history.push({ t: 'clear', ruck, saved: strokes, savedTok: tokens, savedZoom: zoom && { ...zoom } }); strokes = [];
     redrawInk(); changed();
     toast(tokens.length ? 'Lines cleared. Tap again to reset the board' : 'Cleared. Tap undo to bring it back');
     return;
   }
   if (!tokens.length && !zoom) return;
-  history.push({ t: 'clear', saved: strokes, savedTok: tokens, savedZoom: zoom && { ...zoom } }); tokens = []; selected.clear();
+  history.push({ t: 'clear', ruck, saved: strokes, savedTok: tokens, savedZoom: zoom && { ...zoom } }); tokens = []; selected.clear(); ruck = null;
   if (zoom) { zoom = null; setView(); } else drawTokens();
   changed();
   toast('Board reset. Tap undo to bring it back');
@@ -948,7 +1024,7 @@ if (window.visualViewport) visualViewport.addEventListener('resize', onResize);
 layout(); changed(); showVariant();
 
 // test hook
-window.__pb = { toScreen, toPitch, get selected() { return [...selected]; }, tackleAt, get variant() { return variant; }, setVariant(v) { variant = v; showVariant(); }, get zoom() { return zoom; }, get view() { return view; }, get strokes() { return strokes; }, get tokens() { return tokens; }, buildFormation };
+window.__pb = { get ruck() { return ruck; }, toScreen, toPitch, get selected() { return [...selected]; }, tackleAt, get variant() { return variant; }, setVariant(v) { variant = v; showVariant(); }, get zoom() { return zoom; }, get view() { return view; }, get strokes() { return strokes; }, get tokens() { return tokens; }, buildFormation };
 
 // ---------- Offline ----------
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
