@@ -119,7 +119,9 @@ const menu = document.getElementById('menu');
 const ring = document.getElementById('ring');
 const pctx = pc.getContext('2d', { alpha: false });
 const tctx = tc.getContext('2d');
-const ictx = ic.getContext('2d', { desynchronized: true }) || ic.getContext('2d');
+// No 'desynchronized' hint: on Android Chrome a see-through low-latency canvas is put on its own overlay
+// and hides the pitch underneath it (black screen on Pixel). Speed comes from drawing each pointer event at once.
+const ictx = ic.getContext('2d');
 const undoBtn = document.getElementById('undo');
 const clearBtn = document.getElementById('clear');
 const fieldBtn = document.getElementById('field');
