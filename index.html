@@ -37,6 +37,7 @@
   button.swatch.on { box-shadow: 0 0 0 3px var(--bg), 0 0 0 6px var(--ink-ring); }
   button svg { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
   button:disabled { opacity: .35; }
+  #clear.stage2 { background: #8a2b2b; }
   #bar.tight { gap: 6px; }
   #bar.tight button { width: 40px; height: 40px; }
   #bar.tight .sep { margin: 0 1px; }
@@ -98,7 +99,7 @@
     <button class="swatch" style="--c:#ffd400" data-c="3" aria-label="Yellow pen (ball)"></button>
     <span class="sep"></span>
     <button id="undo" aria-label="Undo" disabled><svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></button>
-    <button id="clear" aria-label="Clear board" disabled><svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></button>
+    <button id="clear" aria-label="Clear lines, then reset board" disabled><svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></button>
   </div>
   <div id="toast"></div>
 </div>
@@ -910,14 +911,22 @@ function undo() {
   selected.clear();
   if (h.t === 'add') strokes.pop();
   else if (h.t === 'tok') { tokens = h.saved; if (h.strokes) strokes = h.strokes; }
-  else { strokes = h.saved; tokens = h.savedTok; }
+  else { strokes = h.saved; tokens = h.savedTok; if (h.savedZoom !== undefined && h.savedZoom !== zoom) { zoom = h.savedZoom; setView(); } }
   redrawInk(); drawTokens(); changed();
 }
 function clearBoard() {
-  if (!strokes.length && !tokens.length) return;
-  history.push({ t: 'clear', saved: strokes, savedTok: tokens }); strokes = []; tokens = []; selected.clear();
-  redrawInk(); drawTokens(); changed();
-  toast('Cleared. Tap undo to bring it back');
+  // Two stages: first tap wipes drawn lines and runs; next tap removes players and returns to the full field.
+  if (strokes.length) {
+    history.push({ t: 'clear', saved: strokes, savedTok: tokens, savedZoom: zoom && { ...zoom } }); strokes = [];
+    redrawInk(); changed();
+    toast(tokens.length ? 'Lines cleared. Tap again to reset the board' : 'Cleared. Tap undo to bring it back');
+    return;
+  }
+  if (!tokens.length && !zoom) return;
+  history.push({ t: 'clear', saved: strokes, savedTok: tokens, savedZoom: zoom && { ...zoom } }); tokens = []; selected.clear();
+  if (zoom) { zoom = null; setView(); } else drawTokens();
+  changed();
+  toast('Board reset. Tap undo to bring it back');
 }
 let toastT;
 function toast(msg) { const t = document.getElementById('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 1800); }
@@ -925,7 +934,8 @@ function toast(msg) { const t = document.getElementById('toast'); t.textContent 
 // ---------- Persistence ----------
 let saveT;
 function changed() {
-  undoBtn.disabled = !history.length; clearBtn.disabled = !strokes.length && !tokens.length;
+  undoBtn.disabled = !history.length; clearBtn.disabled = !strokes.length && !tokens.length && !zoom;
+  clearBtn.classList.toggle('stage2', !strokes.length && tokens.length > 0);
   clearTimeout(saveT); saveT = setTimeout(() => { try { localStorage.setItem(STORE, JSON.stringify({ strokes, tokens, color, showOpp, zoom, variant })); } catch (_) {} }, 300);
 }
 try { const d = JSON.parse(localStorage.getItem(STORE) || 'null'); if (d) { strokes = d.strokes || []; tokens = d.tokens || []; color = d.color || 0; showOpp = !!d.showOpp; zoom = d.zoom && isFinite(d.zoom.cx) && isFinite(d.zoom.cy) ? { k: clamp(+d.zoom.k || 2, 1.05, MAX_ZOOM), cx: d.zoom.cx, cy: d.zoom.cy } : null; variant = VARIANTS[d.variant] ? d.variant : 15; } } catch (_) {}
