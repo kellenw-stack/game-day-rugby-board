@@ -1,6 +1,6 @@
 // Offline support. Everything, the page included, is served from cache first so the app opens instantly
 // even on a weak sideline signal. The page is refreshed in the background, so a fix shows up on the next open.
-const VERSION = 'pitchboard-v19';
+const VERSION = 'pitchboard-v20';
 const FILES = ['./', 'index.html', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(VERSION).then((c) => c.addAll(FILES)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', (e) => {
