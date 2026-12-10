@@ -9,7 +9,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Pitch Board">
 <title>Pitch Board</title>
-<meta name="claude:search" content="A full-screen top-down rugby union pitch with field lines that a coach draws on with a finger or stylus. Pick a pen colour, draw runs and positions, long-press to drop in numbered player formations for set pieces and open play, drag from a player to draw their run, switch between full and partial field views, undo or clear in one tap. Works like a tactics whiteboard or coaching clipboard.">
+<meta name="claude:search" content="A full-screen top-down rugby union pitch with field lines that a coach draws on with a finger or stylus. Pick a pen colour, draw runs and positions, long-press to drop in numbered player formations with the ball for set pieces and open play, set a ruck (tackle here) or a kick chase (kick here), drag from a player to draw their run, switch between full and partial field views, undo or clear in one tap. Works like a tactics whiteboard or coaching clipboard.">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
@@ -272,6 +272,12 @@ function drawTokens() {
   c.setTransform(view.dpr, 0, 0, view.dpr, 0, 0);
   c.clearRect(0, 0, view.w, view.h);
   const r = tokR();
+  const bp = ball && ballPos(), bxy = bp && toScreen(bp[0], bp[1]);
+  if (ball && ball.from) {                      // kick path: dashed line from the kicker's spot to the ball
+    const [fx, fy] = toScreen(ball.from[0], ball.from[1]);
+    c.beginPath(); c.moveTo(fx, fy); c.lineTo(bxy[0], bxy[1]);
+    c.setLineDash([7, 6]); c.lineWidth = 2.5; c.strokeStyle = '#ffffffd0'; c.stroke(); c.setLineDash([]);
+  }
   if (ruck) {                                   // breakdown marker: hold it to change the ruck
     const [x, y] = toScreen(ruck.tx, ruck.ty);
     c.beginPath(); c.arc(x, y, Math.max(r * 2.6, 3 * view.s), 0, 7);
@@ -287,6 +293,45 @@ function drawTokens() {
     c.lineWidth = 2; c.strokeStyle = '#fff'; c.stroke();
     c.fillStyle = '#fff'; c.fillText(t.n, x, y + r * 0.05);
   }
+  if (ball) drawBall(c, bxy[0], bxy[1]);
+}
+// ---------- The ball: a point of focus. Loose on the pitch ({x, y} in metres) or held by a player ({tk, ux, uy}). ----------
+let ball = null;                               // plus from: [x, y] = where it was kicked from (dashed path)
+const ballR = () => tokR() * 0.95;             // half-length on screen, px
+const holdGap = () => tokR() * 1.45 / view.s;  // metres from the holder's centre to the ball (same look at any zoom)
+function ballPos() {
+  if (!ball) return null;
+  if (ball.tk != null) { const t = tokByKey(ball.tk); if (t) { const g = holdGap(); return [t.x + ball.ux * g, t.y + ball.uy * g]; } }
+  return [ball.x, ball.y];
+}
+const cloneBall = () => ball && { ...ball, from: ball.from && [...ball.from] };
+function drawBall(c, x, y) {
+  const a = ballR(), b = a * 0.62;
+  c.save(); c.translate(x, y); if (view.rot) c.rotate(Math.PI / 2);   // long axis points up the pitch
+  if (lifted === ball) { c.beginPath(); c.arc(0, 0, a * 2.2, 0, 7); c.fillStyle = '#ffffff40'; c.fill(); }
+  c.beginPath(); c.ellipse(0, 0, a, b, 0, 0, 7);
+  c.shadowColor = '#0009'; c.shadowBlur = 4; c.shadowOffsetY = 1;
+  c.fillStyle = '#fbf6ea'; c.fill(); c.shadowColor = 'transparent';
+  c.lineWidth = 1.6; c.strokeStyle = '#161616'; c.stroke();
+  c.beginPath(); c.moveTo(-a * 0.42, 0); c.lineTo(a * 0.42, 0);                  // seam and laces
+  for (const k of [-0.22, 0, 0.22]) { c.moveTo(a * k, -b * 0.3); c.lineTo(a * k, b * 0.3); }
+  c.lineWidth = 1.3; c.stroke();
+  c.restore();
+}
+// what is under the finger: the ball if it is nearer than any player under it
+function pickAt(px, py) {
+  const t = tokenAt(px, py);
+  if (!ball) return t;
+  const [x, y] = toScreen(...ballPos()), db = Math.hypot(px - x, py - y);
+  if (db > ballR() * 1.2) return t;
+  if (!t) return ball;
+  const [tx, ty] = toScreen(t.x, t.y);
+  return db < Math.hypot(px - tx, py - ty) ? ball : t;
+}
+// screen centre and radius of whatever a run starts from (a player or the ball)
+function runOrigin(key) {
+  if (key === 'ball') return ball ? [...toScreen(...ballPos()), ballR()] : null;
+  const t = tokByKey(key); return t ? [...toScreen(t.x, t.y), tokR()] : null;
 }
 function tokenAt(px, py) {
   const r = tokR() * 1.25;
@@ -391,7 +436,7 @@ function addPoint(e) {
 function cancelPress() { if (press) { clearTimeout(press.timer); press = null; } }
 function abandon() { live = null; livePointer = null; drag = null; cancelPress(); redrawInk(); }
 function cancelGesture() {
-  if (drag) { drag.group.forEach((t, i) => { t.x = drag.starts[i][0]; t.y = drag.starts[i][1]; }); }
+  if (drag) { drag.group.forEach((t, i) => { t.x = drag.starts[i][0]; t.y = drag.starts[i][1]; }); if (drag.ball) ball = drag.savedBall; }
   drag = null; lifted = null; live = null; livePointer = null; cancelPress();
   drawTokens(); redrawInk();
 }
@@ -418,16 +463,21 @@ stage.addEventListener('pointerdown', (e) => {
   livePointer = e.pointerId;
   wakeLock();
   const [px, py] = local(e);
-  const t = tokenAt(px, py);
-  // On a player: drag draws that player's run (starts at the dot's edge once the finger leaves it).
-  if (t) { live = { c: color, p: [], r: [], a: 1, tk: tkey(t) }; setInkTransform(); }
+  const t = pickAt(px, py);
+  // On a player or the ball: drag draws its run or pass (starts at the edge once the finger leaves it).
+  if (t) { live = { c: color, p: [], r: [], a: 1, tk: t === ball ? 'ball' : tkey(t) }; setInkTransform(); }
   else { live = { c: color, p: [], r: [] }; setInkTransform(); addPoint(e); }
   press = { x: px, y: py, t, timer: setTimeout(() => {
     const at = press; press = null;
     live = null; redrawInk();
     if (ruckHit(at.x, at.y)) { livePointer = null; openBreakdown(); return; }   // held on the ruck: breakdown options
     finishAnim();
-    if (at.t) {                                 // held still on a player: pick it up (with any other selected players) to move
+    if (ball && at.t === ball) {               // held still on the ball: pick it up to move (drop it on a player to give it to them)
+      const p = ballPos();
+      drag = { ball: true, group: [], starts: [], saved: snap(), savedStrokes: strokes, savedBall: cloneBall(), moved: false, x0: p[0], y0: p[1] };
+      lifted = ball; drawTokens();
+      try { navigator.vibrate && navigator.vibrate(12); } catch (_) {}
+    } else if (at.t) {                          // held still on a player: pick it up (with any other selected players) to move
       const group = selected.has(tkey(at.t)) ? tokens.filter((t) => selected.has(tkey(t))) : [at.t];
       drag = { t: at.t, group, starts: group.map((t) => [t.x, t.y]), saved: snap(), savedStrokes: strokes, moved: false, x0: at.t.x, y0: at.t.y };
       lifted = at.t; drawTokens();
@@ -439,9 +489,9 @@ stage.addEventListener('pointerdown', (e) => {
   }, LONG_PRESS_MS) };
 }, { passive: false });
 function addRunPoint(e) {
-  const tk = tokByKey(live.tk); if (!tk) return;
+  const o = runOrigin(live.tk); if (!o) return;
   if (!live.p.length) {                         // still inside the dot? wait until the finger leaves it
-    const [px, py] = local(e), [cx, cy] = toScreen(tk.x, tk.y), d = Math.hypot(px - cx, py - cy), r = tokR();
+    const [px, py] = local(e), [cx, cy, r] = o, d = Math.hypot(px - cx, py - cy);
     if (d <= r) return;
     const [ex, ey] = toPitch(cx + (px - cx) / d * r, cy + (py - cy) / d * r);
     live.p.push(+ex.toFixed(2), +ey.toFixed(2)); live.r.push(BASE_W / 2);
@@ -457,6 +507,12 @@ stage.addEventListener('pointermove', (e) => {
   }
   if (e.pointerId !== livePointer) return;
   if (press) { const [px, py] = local(e); if (Math.hypot(px - press.x, py - press.y) > LONG_PRESS_SLOP) cancelPress(); }
+  if (drag && drag.ball) {
+    const [x, y] = toPitch(...local(e));
+    if (!drag.moved) { ball = { x: drag.x0, y: drag.y0 }; lifted = ball; drag.moved = true; }   // let go of its holder
+    ball.x = clamp(x, 0.5, L - 0.5); ball.y = clamp(y, 0.5, W - 0.5);
+    drawTokens(); return;
+  }
   if (drag) {
     const [x, y] = toPitch(...local(e));
     const dx = clamp(x, 0.5, L - 0.5) - drag.x0, dy = clamp(y, 0.5, W - 0.5) - drag.y0;
@@ -475,19 +531,33 @@ function endStroke(e) {
   if (pinch && (e.pointerId === pinch.a || e.pointerId === pinch.b)) { pinch = null; changed(); return; }
   if (e.pointerId !== livePointer) return;
   livePointer = null; cancelPress();
+  if (drag && drag.ball) {
+    const d = drag; drag = null; lifted = null;
+    if (d.moved) {
+      const t = tokenAt(...local(e));             // dropped on a player: they have it now
+      if (t) ball = { tk: tkey(t), ux: t.team === 0 ? dir : -dir, uy: 0 };
+      const [nx, ny] = ballPos(), m = [nx - d.x0, ny - d.y0];   // its passes travel with it
+      strokes = strokes.map((st) => st.tk === 'ball' ? { ...st, p: st.p.map((v, i) => +(v + m[i % 2]).toFixed(2)) } : st);
+      history.push({ t: 'tok', ruck, ball: d.savedBall, saved: d.saved, strokes: d.savedStrokes }); changed();
+    }
+    drawTokens(); redrawInk();
+    return;
+  }
   if (drag) {
     const d = drag; drag = null; lifted = null;
     if (d.moved) {
-      // each player's runs travel with them
+      // each player's runs travel with them (and the ball's passes, if one of them has it)
       const moved = new Map(d.group.map((t, i) => [tkey(t), [t.x - d.starts[i][0], t.y - d.starts[i][1]]]));
+      if (ball && ball.tk != null && moved.has(ball.tk)) moved.set('ball', moved.get(ball.tk));
       strokes = strokes.map((st) => { const m = moved.get(st.tk); return m ? { ...st, p: st.p.map((v, i) => +(v + m[i % 2]).toFixed(2)) } : st; });
-      history.push({ t: 'tok', ruck, saved: d.saved, strokes: d.savedStrokes }); changed();
+      history.push({ t: 'tok', ruck, ball: cloneBall(), saved: d.saved, strokes: d.savedStrokes }); changed();
     }
     drawTokens(); redrawInk();
     return;
   }
   const st = live; live = null;
   if (st && st.a && !st.p.length && e.type === 'pointerup') {   // a tap on a player: select / unselect
+    if (st.tk === 'ball') { redrawInk(); return; }
     selected.has(st.tk) ? selected.delete(st.tk) : selected.add(st.tk);
     drawTokens(); redrawInk(); return;
   }
@@ -693,22 +763,44 @@ const KICK_LEN = { counter: 35 };                     // kick & counter: their e
 function buildFormation(kind, side, px, py, withOpp) {
   const [x0, y0] = toPitch(px, py);
   const { ax, ay, o } = anchorFor(kind, side, x0, y0);
-  const out = { us: fitIn(shapePts(kind, side, ax, ay, o, dir), ax, ay, dir), them: [] };
-  if (withOpp) {
-    const OPP_KIND = V().opp;
-    const [k2, s2] = (OPP_KIND[kind] && OPP_KIND[kind][side]) || [kind, side === 'att' ? 'def' : 'att'];
-    const bx = clamp(ax + dir * (KICK_LEN[kind] || 0), IG, L - IG);
-    out.them = fitIn(shapePts(k2, s2, bx, ay, o, -dir), bx, ay, -dir);
-  }
+  const out = { us: fitIn(shapePts(kind, side, ax, ay, o, dir), ax, ay, dir), them: [], ax, ay, o };
+  // the opposition is always worked out (the ball may be theirs); it is only placed when the toggle is on
+  const OPP_KIND = V().opp;
+  const [k2, s2] = (OPP_KIND[kind] && OPP_KIND[kind][side]) || [kind, side === 'att' ? 'def' : 'att'];
+  const bx = clamp(ax + dir * (KICK_LEN[kind] || 0), IG, L - IG);
+  out.them = fitIn(shapePts(k2, s2, bx, ay, o, -dir), bx, ay, -dir);
+  if (!withOpp) { out.ghost = out.them; out.them = []; }
   return out;
+}
+// Where the ball starts. Scrum: at the back of the scrum with the put-in (the 8's feet in 15s). Lineout: with the thrower.
+// Penalty, open-play attack, box kick: with the 9. Kick-off, 22 drop-out, drop goal: with the 10.
+// Kick & counter: with our 10 (we kick) or our catcher (we field). Defending: with the same player on their side.
+const HOLDER = { penalty: 9, boxkick: 9, '1331': 9, '242': 9, '131': 9, shape7: 9, kickoff: 10, drop22: 10, dropgoal: 10 };
+function ballFor(kind, side, f) {
+  const sh = V().shapes;
+  if (kind === 'scrum') {
+    const back = Math.max(...sh.scrum.att.filter(([n]) => n <= FWD_MAX[variant]).map((p) => p[1])) + 1.4;
+    return { at: [f.ax - (side === 'att' ? dir : -dir) * back, f.ay] };
+  }
+  const lo = kind.startsWith('lineout'), ours = side === 'att' || kind === 'counter';
+  const n = lo ? sh[kind].att[0][0] : kind === 'counter' ? (side === 'att' ? 10 : sh.counter.def[0][0]) : HOLDER[kind];
+  const p = (ours ? f.us : f.them.length ? f.them : f.ghost).find((q) => q.n === n);
+  if (!p) return null;
+  const [ux, uy] = lo ? [0, f.o] : [ours ? dir : -dir, 0];     // thrower holds it toward the line; everyone else in front
+  return { team: ours ? 0 : 1, n, ux, uy, x: p.x, y: p.y };
 }
 function placeFormation(kind, side, label) {
   finishAnim();
   const f = buildFormation(kind, side, menuAt.x, menuAt.y, showOpp);
-  history.push({ t: 'tok', ruck, saved: snap(), strokes }); ruck = null;
+  history.push({ t: 'tok', ruck, ball: cloneBall(), saved: snap(), strokes }); ruck = null;
   strokes = strokes.map((st) => st.tk != null ? (({ tk, ...rest }) => rest)(st) : st);   // old runs stay, no longer tied to a player
   const mk = (team) => (p) => ({ n: p.n, team, x: +clamp(p.x, 0.6, L - 0.6).toFixed(2), y: +clamp(p.y, 0.6, W - 0.6).toFixed(2) });
   tokens = f.us.map(mk(0)).concat(f.them.map(mk(1)));
+  const b = ballFor(kind, side, f);
+  if (!b) ball = null;
+  else if (b.at) ball = { x: +clamp(b.at[0], 0.6, L - 0.6).toFixed(2), y: +clamp(b.at[1], 0.6, W - 0.6).toFixed(2) };
+  else if (tokens.some((t) => tkey(t) === b.team * 100 + b.n)) ball = { tk: b.team * 100 + b.n, ux: b.ux, uy: b.uy };
+  else { const g = holdGap(); ball = { x: +clamp(b.x + b.ux * g, 0.6, L - 0.6).toFixed(2), y: +clamp(b.y + b.uy * g, 0.6, W - 0.6).toFixed(2) }; }
   selected.clear();
   drawTokens(); changed();
   toast(label);
@@ -744,7 +836,7 @@ function tackleAt(tx, ty, o = {}) {
   if (ruck[3]) put(ruck[3], -1.8, ty);
   const open = ty < W / 2 ? 1 : -1, roomOf = (s) => Math.max(1, (s > 0 ? W - ty : ty) - 2.5);
   const nine = att.find((t) => t.n === 9);
-  if (nine) shape === 'boxkick' ? put(nine, 2.8, ty - open * 0.8) : put(nine, 1.6, ty);
+  if (nine) shape === 'boxkick' ? put(nine, 3.4, ty - open * 0.8) : put(nine, 3, ty);   // behind the ball at the back of the ruck
 
   const left = att.filter((t) => !target.has(t));
   const fwds = left.filter((t) => isFwd(t.n)).sort((a, b) => a.n - b.n);
@@ -808,14 +900,97 @@ function tackleAt(tx, ty, o = {}) {
   }
   return target;
 }
+// ---------- "Kick here": the ball goes to the press point; the kicking team sets its chase ----------
+// Kicker stays where they kicked from. The nearest chasers go at the ball (3 on a short, contestable kick); the rest
+// form a chase line that fills lanes across the field, a little deeper the further they are from the ball. On a kick
+// near touch the line works in from that touchline and the far wing hangs back (pendulum). In 15s the tight five fill
+// the inside lanes as a second wave. 15 (else 9) sweeps behind for a return kick. If shown, the opposition's back three field it.
+const CHASERS = { 15: [2, 3], 10: [2, 2], 7: [1, 2] };   // [long kick, short kick]
+function kickPlan(bx, by, kTeam, kickerKey) {
+  bx = clamp(bx, 0.6, L - 0.6); by = clamp(by, 1.5, W - 1.5);
+  const dK = kTeam === 0 ? dir : -dir;
+  const team = tokens.filter((t) => t.team === kTeam), opp = tokens.filter((t) => t.team !== kTeam);
+  const kicker = team.find((t) => tkey(t) === kickerKey) || null;
+  const target = new Map();
+  const put = (t, back, y) => target.set(t, [bx - dK * back, clamp(y, 1, W - 1)]);
+  const kd = kicker ? (bx - kicker.x) * dK : 40, short = kd > 0 && kd <= 22;
+  const dT = Math.min(by, W - by), bs = by < W / 2 ? -1 : 1, touch = dT < 18;   // bs: toward the near touchline
+  const fromTouch = (u) => bs < 0 ? u : W - u;
+  const near = (a, b) => dist2(a, bx, by) - dist2(b, bx, by);
+  const tight = (n) => variant === 15 && n <= 5;
+  let rest = team.filter((t) => t !== kicker);
+  const sweeper = rest.find((t) => t.n === 15) || rest.find((t) => t.n === 9) || null;
+  rest = rest.filter((t) => t !== sweeper);
+  // chasers: the nearest of the back row, centres and wings; front-five forwards, then 9 and 10, only when they are much nearer
+  const pen = (n) => n === 9 || n === 10 ? 60 : n <= Math.min(5, FWD_MAX[variant]) ? 25 : 0;
+  const score = (t) => Math.sqrt(dist2(t, bx, by)) + pen(t.n);
+  const cand = rest.filter((t) => !tight(t.n)).sort((a, b) => score(a) - score(b));
+  const chasers = cand.slice(0, CHASERS[variant][short ? 1 : 0]);
+  rest = rest.filter((t) => !chasers.includes(t));
+  const pend = touch && variant !== 7 ? rest.filter((t) => t.n === 11 || t.n === 14).sort((a, b) => (a.y - b.y) * bs)[0] || null : null;
+  rest = rest.filter((t) => t !== pend);
+  const front = rest.filter((t) => !tight(t.n)), second = rest.filter((t) => tight(t.n));
+  const gap = short ? 4 : 8;
+  const lanes = (n, a, b) => n <= 0 ? [] : n === 1 ? [(a + b) / 2] : Array.from({ length: n }, (_, i) => a + (b - a) * i / (n - 1));
+  const fill = (ts, ys, back) => { ys.sort((a, b) => a - b); ts.slice().sort((a, b) => a.y - b.y).forEach((t, i) => put(t, back + Math.abs(ys[i] - by) * 0.06, ys[i])); };
+  // chasers: straight at the ball, side by side
+  const off = chasers.length === 1 ? [0] : chasers.length === 2 ? [-2, 2] : [-3, 0, 3];
+  chasers.slice().sort((a, b) => a.y - b.y).forEach((t, i) => put(t, short ? 1.5 : 3, by + off[i]));
+  // the chase line fills lanes: from just touch-side of the ball inward near touch, or spread either side in midfield
+  const n1 = front.length;
+  let ys;
+  if (touch) { const u0 = clamp(dT - 5, 3, Math.max(3, dT)); ys = lanes(n1, u0, u0 + Math.min((n1 - 1) * 11, Math.max(0, 48 - u0))).map(fromTouch); }
+  else { const half = Math.min((n1 - 1) * 11, W - 10) / 2, a = clamp(by - half, 5, W - 5 - 2 * half); ys = lanes(n1, a, a + 2 * half); }
+  fill(front, ys, gap);
+  if (second.length) {                                     // tight five: second wave filling the inside lanes
+    const half = (second.length - 1) * 7 / 2, c = touch ? fromTouch(dT + 8) : by, a = clamp(c - half, 5, W - 5 - 2 * half);
+    fill(second, lanes(second.length, a, a + 2 * half), gap + 8);
+  }
+  if (pend) put(pend, gap + 10, fromTouch(W - 14));
+  if (sweeper) {
+    let sy = (by + W / 2) / 2; const sx = bx - dK * (gap + (short ? 15 : 16));
+    if (kicker && Math.hypot(kicker.x - sx, kicker.y - sy) < 4) sy += sy < W / 2 ? 6 : -6;   // don't stand on the kicker
+    put(sweeper, gap + (short ? 15 : 16), sy);
+  }
+  // opposition: back three field it (catcher under the ball, two in support)
+  const b3 = opp.filter((t) => [15, 11, 14].includes(t.n)).sort(near);
+  if (b3.length) {
+    target.set(b3[0], [bx + dK * 1.2, by]);
+    const sup = touch ? [[5, -bs * 7], [11, -bs * 15]] : [[6, -8], [6, 8]];
+    b3.slice(1, 3).forEach((t, i) => target.set(t, [bx + dK * sup[i][0], clamp(by + sup[i][1], 1, W - 1)]));
+  }
+  return { target, kicker, short, touch, chasers: chasers.length, bx, by };
+}
+function doKick(px, py) {
+  finishAnim();
+  const [x, y] = toPitch(px, py);
+  const sel = tokens.filter((t) => selected.has(tkey(t)));
+  const kTeam = sel.length ? sel[0].team : 0;
+  // kicker: the selected player who has the ball, else the first one selected
+  const mine = sel.filter((t) => t.team === kTeam), held = ball && ball.tk != null && mine.find((t) => tkey(t) === ball.tk);
+  const kicker = held || mine[0] || null;
+  const plan = kickPlan(x, y, kTeam, kicker && tkey(kicker));
+  history.push({ t: 'tok', ruck, ball: cloneBall(), saved: snap(), strokes });
+  strokes = strokes.map((st) => st.tk != null ? (({ tk, ...rest }) => rest)(st) : st);
+  ruck = null; selected.clear();
+  const from = kicker ? [kicker.x, kicker.y] : null, start = from || ballPos() || [plan.bx, plan.by];
+  ball = { x: start[0], y: start[1], from };
+  plan.target.set(ball, [plan.bx, plan.by]);
+  animateTo(plan.target); changed();
+  toast(`${plan.short ? 'Contestable' : 'Long'} kick ${plan.touch ? 'near touch' : 'to midfield'}: ${plan.chasers} chasing, line filling lanes`);
+}
 // The last ruck, so the coach can tweak it from the breakdown ring (cleared by new formations, reset, variant change).
 let ruck = null;   // { tx, ty, attTeam, selKeys, shape, att, def }
 function applyRuck(r, label) {
   finishAnim();
   const target = tackleAt(r.tx, r.ty, r);
-  history.push({ t: 'tok', ruck, saved: snap(), strokes });
+  history.push({ t: 'tok', ruck, ball: cloneBall(), saved: snap(), strokes });
   strokes = strokes.map((st) => st.tk != null ? (({ tk, ...rest }) => rest)(st) : st);
   ruck = r; selected.clear();
+  // the ball sits at the back of the ruck, on the attacking side
+  const bp = ballPos() || [r.tx, r.ty], dA = r.attTeam === 0 ? dir : -dir;
+  ball = { x: bp[0], y: bp[1] };
+  target.set(ball, [r.tx - dA * 1.6, r.ty]);
   animateTo(target); changed();
   if (label) toast(label);
 }
@@ -934,6 +1109,7 @@ function lineoutMenu() {
 function openActions(x, y) {
   menuAt = { x, y }; menu.classList.add('open');
   ringItems([{ t: 'Tackle here', cls: 'att', go: () => { closeMenu(); doTackle(menuAt.x, menuAt.y); } },
+             { t: 'Kick here', cls: 'att', go: () => { closeMenu(); doKick(menuAt.x, menuAt.y); } },
              { t: 'Formations', go: () => rootMenu() }],
     { html: '<b style="font-size:22px">✕</b>', label: 'Close', go: closeMenu }, `${selected.size} selected`);
   const t = document.createElement('button');
@@ -1005,6 +1181,7 @@ function undo() {
   finishAnim();
   const h = history.pop(); if (!h) return;
   if ('ruck' in h) ruck = h.ruck;
+  if ('ball' in h) ball = h.ball;
   selected.clear();
   if (h.t === 'add') strokes.pop();
   else if (h.t === 'tok') { tokens = h.saved; if (h.strokes) strokes = h.strokes; }
@@ -1014,14 +1191,15 @@ function undo() {
 function clearBoard() {
   finishAnim();
   // Two stages: first tap wipes drawn lines and runs; next tap removes players and returns to the full field.
-  if (strokes.length) {
-    history.push({ t: 'clear', ruck, saved: strokes, savedTok: tokens, savedZoom: zoom && { ...zoom } }); strokes = [];
+  if (strokes.length || (ball && ball.from)) {
+    history.push({ t: 'clear', ruck, ball: cloneBall(), saved: strokes, savedTok: tokens, savedZoom: zoom && { ...zoom } }); strokes = [];
+    if (ball && ball.from) { ball = { ...ball, from: null }; drawTokens(); }   // the kick path goes with the lines
     redrawInk(); changed();
     toast(tokens.length ? 'Lines cleared. Tap again to reset the board' : 'Cleared. Tap undo to bring it back');
     return;
   }
-  if (!tokens.length && !zoom) return;
-  history.push({ t: 'clear', ruck, saved: strokes, savedTok: tokens, savedZoom: zoom && { ...zoom } }); tokens = []; selected.clear(); ruck = null;
+  if (!tokens.length && !zoom && !ball) return;
+  history.push({ t: 'clear', ruck, ball: cloneBall(), saved: strokes, savedTok: tokens, savedZoom: zoom && { ...zoom } }); tokens = []; selected.clear(); ruck = null; ball = null;
   if (zoom) { zoom = null; setView(); } else drawTokens();
   changed();
   toast('Board reset. Tap undo to bring it back');
@@ -1032,11 +1210,13 @@ function toast(msg) { const t = document.getElementById('toast'); t.textContent 
 // ---------- Persistence ----------
 let saveT;
 function changed() {
-  undoBtn.disabled = !history.length; clearBtn.disabled = !strokes.length && !tokens.length && !zoom;
-  clearBtn.classList.toggle('stage2', !strokes.length && tokens.length > 0);
-  clearTimeout(saveT); saveT = setTimeout(() => { try { localStorage.setItem(STORE, JSON.stringify({ strokes, tokens, color, showOpp, zoom, variant })); } catch (_) {} }, 300);
+  const path = ball && ball.from;
+  undoBtn.disabled = !history.length; clearBtn.disabled = !strokes.length && !tokens.length && !zoom && !ball;
+  clearBtn.classList.toggle('stage2', !strokes.length && !path && (tokens.length > 0 || !!ball));
+  clearTimeout(saveT); saveT = setTimeout(() => { try { localStorage.setItem(STORE, JSON.stringify({ strokes, tokens, color, showOpp, zoom, variant, ball })); } catch (_) {} }, 300);
 }
-try { const d = JSON.parse(localStorage.getItem(STORE) || 'null'); if (d) { strokes = d.strokes || []; tokens = d.tokens || []; color = d.color || 0; showOpp = !!d.showOpp; zoom = d.zoom && isFinite(d.zoom.cx) && isFinite(d.zoom.cy) ? { k: clamp(+d.zoom.k || 2, 1.05, MAX_ZOOM), cx: d.zoom.cx, cy: d.zoom.cy } : null; variant = VARIANTS[d.variant] ? d.variant : 15; } } catch (_) {}
+try { const d = JSON.parse(localStorage.getItem(STORE) || 'null'); if (d) { strokes = d.strokes || []; tokens = d.tokens || []; color = d.color || 0; showOpp = !!d.showOpp; zoom = d.zoom && isFinite(d.zoom.cx) && isFinite(d.zoom.cy) ? { k: clamp(+d.zoom.k || 2, 1.05, MAX_ZOOM), cx: d.zoom.cx, cy: d.zoom.cy } : null; variant = VARIANTS[d.variant] ? d.variant : 15;
+  const b = d.ball; ball = b && (b.tk != null ? tokens.some((t) => tkey(t) === b.tk) && isFinite(b.ux) && isFinite(b.uy) : isFinite(b.x) && isFinite(b.y)) ? b : null; } } catch (_) {}
 for (const s of bar.querySelectorAll('.swatch')) s.classList.toggle('on', +s.dataset.c === color);
 
 // ---------- Keep the screen awake while coaching ----------
@@ -1051,7 +1231,7 @@ if (window.visualViewport) visualViewport.addEventListener('resize', onResize);
 layout(); changed(); showVariant();
 
 // test hook
-window.__pb = { get ruck() { return ruck; }, toScreen, toPitch, get selected() { return [...selected]; }, tackleAt, get variant() { return variant; }, setVariant(v) { variant = v; showVariant(); }, get zoom() { return zoom; }, get view() { return view; }, get strokes() { return strokes; }, get tokens() { return tokens; }, buildFormation };
+window.__pb = { get ruck() { return ruck; }, toScreen, toPitch, get selected() { return [...selected]; }, tackleAt, kickPlan, get ball() { return ball && { ...ball, pos: ballPos() }; }, get variant() { return variant; }, setVariant(v) { variant = v; showVariant(); }, get zoom() { return zoom; }, get view() { return view; }, get strokes() { return strokes; }, get tokens() { return tokens; }, buildFormation };
 
 // ---------- Offline ----------
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
