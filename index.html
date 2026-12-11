@@ -623,19 +623,21 @@ const SHAPES = {
 };
 // Lineouts by size: forwards not in the line stand 10 m back with the backs (anchor = mark on the touchline, lat in from touch).
 const LO_LINE = { 7: [1, 4, 3, 6, 5, 8, 7], 5: [1, 4, 3, 5, 6], 4: [1, 4, 3, 5] };
-// players in a lineout: spread over the 5-15 m channel (up to 4.5 m apart); when that is tight, alternate depth so numbers stay readable
+// players in a lineout: one straight line in the 5-15 m channel, spaced out only as far as the channel allows (max 4.5 m)
 function loSlots(line) {
   const sp = line.length > 1 ? Math.min(4.5, 9 / (line.length - 1)) : 0;
-  return { slots: line.map((n, i) => [n, 1 + (sp < 3 ? (i % 2) * 2 : 0), 6 + i * sp]), end: 6 + (line.length - 1) * sp };
+  return { slots: line.map((n, i) => [n, 1, 6 + i * sp]), end: 6 + (line.length - 1) * sp };
 }
+// the 9 stands just off the line on our side, level with its back half, ready to take the ball (Kellen)
+const loNine = (end) => [3.5, 6 + (end - 6) * 0.65];
 for (const size of [7, 5, 4]) {
   const line = LO_LINE[size], spare = [6, 8, 7].filter((n) => !line.includes(n));
   const { slots, end } = loSlots(line);
   const spareLat = [end + 6, end + 10, end + 14];
   SHAPES['lineout' + size] = {
-    att: [[2, 0.3, -0.6], ...slots, [9, 2.5, end + 2], ...spare.map((n, i) => [n, 10.5, spareLat[i]]),
+    att: [[2, 0.3, -0.6], ...slots, [9, ...loNine(end)], ...spare.map((n, i) => [n, 10.5, spareLat[i]]),
           [10, 10, 20], [12, 12, 26], [13, 14, 32], [11, 15, 40], [14, 13, 52], [15, 22, 30]],
-    def: [[2, 2, 2.5], ...slots, [9, 2, end + 2], ...spare.map((n, i) => [n, 10, spareLat[i]]),
+    def: [[2, 2, 2.5], ...slots, [9, ...loNine(end)], ...spare.map((n, i) => [n, 10, spareLat[i]]),
           [10, 10, 20], [12, 10, 26], [13, 10, 32], [11, 10, 40], [14, 24, 52], [15, 24, 28]],
   };
 }
@@ -672,8 +674,8 @@ const SHAPES7 = {
 function addLineout(shapes, key, thrower, line, receiver, spare, backsAtt, backsDef) {
   const { slots, end } = loSlots(line);
   shapes[key] = {
-    att: [[thrower, 0.3, -0.6], ...slots, [receiver, 2.5, end + 2], ...spare.map((n, i) => [n, 10.5, end + 6 + i * 3]), ...backsAtt],
-    def: [[thrower, 2, 2.5], ...slots, [receiver, 2, end + 2], ...spare.map((n, i) => [n, 10, end + 6 + i * 3]), ...backsDef],
+    att: [[thrower, 0.3, -0.6], ...slots, [receiver, ...loNine(end)], ...spare.map((n, i) => [n, 10.5, end + 6 + i * 3]), ...backsAtt],
+    def: [[thrower, 2, 2.5], ...slots, [receiver, ...loNine(end)], ...spare.map((n, i) => [n, 10, end + 6 + i * 3]), ...backsDef],
   };
 }
 addLineout(SHAPES10, 'lineoutFull', 2, [1, 4, 3, 5], 9, [], [[10,10,18],[12,12,25],[11,14,34],[14,12,46]], [[10,10,18],[12,10,25],[11,10,34],[14,22,30]]);
@@ -802,16 +804,19 @@ function ballFor(kind, side, f) {
   return { team: ours ? 0 : 1, n, ux, uy, x: p.x, y: p.y };
 }
 // Nudge apart any markers that would overlap at full-field size, so every number can be read and grabbed.
-function spreadOut(ts) {
+function spreadOut(ts, fixed = () => false) {   // fixed players hold their spot (e.g. the lineout line); others move round them
   const rM = Math.max(1.25, 10 / base.f.s), D = 2.3 * rM;          // marker radius in metres at full field
   for (let it = 0; it < 40; it++) {
     let moved = false;
     for (let i = 0; i < ts.length; i++) for (let j = i + 1; j < ts.length; j++) {
       const a = ts[i], b = ts[j]; let dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy);
       if (d >= D) continue;
+      const fa = fixed(a), fb = fixed(b);
+      if (fa && fb) continue;
       if (d < 1e-3) { dx = 0; dy = 1; d = 1e-3; }
-      const k = (D - d) / 2 / d; moved = true;
-      a.x -= dx * k; a.y -= dy * k; b.x += dx * k; b.y += dy * k;
+      const k = (D - d) / d / (fa || fb ? 1 : 2); moved = true;
+      if (!fa) { a.x -= dx * k; a.y -= dy * k; }
+      if (!fb) { b.x += dx * k; b.y += dy * k; }
     }
     for (const t of ts) { t.x = clamp(t.x, 0.6, L - 0.6); t.y = clamp(t.y, 0.6, W - 0.6); }
     if (!moved) break;
@@ -825,7 +830,8 @@ function placeFormation(kind, side, label) {
   strokes = strokes.map((st) => st.tk != null ? (({ tk, ...rest }) => rest)(st) : st);   // old runs stay, no longer tied to a player
   const mk = (team) => (p) => ({ n: p.n, team, x: +clamp(p.x, 0.6, L - 0.6).toFixed(2), y: +clamp(p.y, 0.6, W - 0.6).toFixed(2) });
   tokens = f.us.map(mk(0)).concat(f.them.map(mk(1)));
-  spreadOut(tokens);
+  const lineNs = kind.startsWith('lineout') ? V().shapes[kind].att.filter((p) => p[1] === 1).map((p) => p[0]) : [];
+  spreadOut(tokens, (t) => lineNs.includes(t.n));
   phase = PODS[variant][kind] && side === 'att' ? { team: 0, pods: PODS[variant][kind], dirY: 0, n: 0 } : null;   // phase play starts over
   const b = ballFor(kind, side, f);
   if (!b) ball = null;
