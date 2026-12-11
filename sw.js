@@ -1,6 +1,6 @@
 // Offline support. Everything, the page included, is served from cache first so the app opens instantly
 // even on a weak sideline signal. The page is refreshed in the background, so a fix shows up on the next open.
-const VERSION = 'pitchboard-v23';
+const VERSION = 'pitchboard-v24';
 const FILES = ['./', 'index.html', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png'];
 // cache: 'reload' skips the browser's HTTP cache (GitHub Pages lets it keep files for 10 minutes), so a new version
 // never stores the previous release's page.
