@@ -987,7 +987,7 @@ function doKick(px, py) {
   const kicker = held || mine[0] || null;
   const plan = kickPlan(x, y, kTeam, kicker && tkey(kicker));
   history.push({ t: 'tok', ruck, ball: cloneBall(), saved: snap(), strokes });
-  strokes = strokes.filter((st) => st.tk == null);     // new phase: players' runs and passes go (undo brings them back)
+  strokes = [];                                         // new phase: every drawn line goes (undo brings them back)
   redrawInk();
   ruck = null; selected.clear();
   const from = kicker ? [kicker.x, kicker.y] : null, start = from || ballPos() || [plan.bx, plan.by];
@@ -1002,8 +1002,8 @@ function applyRuck(r, label, newPhase) {
   finishAnim();
   const target = tackleAt(r.tx, r.ty, r);
   history.push({ t: 'tok', ruck, ball: cloneBall(), saved: snap(), strokes });
-  // a new tackle starts a new phase: players' runs and passes go (undo brings them back)
-  strokes = newPhase ? strokes.filter((st) => st.tk == null) : strokes.map((st) => st.tk != null ? (({ tk, ...rest }) => rest)(st) : st);
+  // a new tackle starts a new phase: every drawn line goes (undo brings them back)
+  strokes = newPhase ? [] : strokes.map((st) => st.tk != null ? (({ tk, ...rest }) => rest)(st) : st);
   if (newPhase) redrawInk();
   ruck = r; selected.clear();
   // the ball sits at the back of the ruck, on the attacking side
