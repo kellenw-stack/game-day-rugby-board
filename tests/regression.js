@@ -104,6 +104,27 @@ const check = (name, ok, info = '') => { results.push({ name, ok: !!ok }); conso
     await p.locator('#clear').click(); s = await S(); check(`${screen} · clear 2 resets the board`, s.tokens.length === 0 && !s.ball);
     await p.locator('#undo').click(); s = await S(); check(`${screen} · undo brings the board back`, s.tokens.length === 15);
 
+    // 6. iPhone-style finger holds: iOS reports a finger as 42, 63 or 84 px wide. Every size must open the menu, every time,
+    //    even after a finger's pointerup goes missing. A touch right after a stylus stroke is still treated as a palm.
+    const fingerHold = async (xy, w, id, { up = true, primary = true, type = 'touch', ms = 520 } = {}) => {
+      await p.evaluate(([x, y, w, id, primary, type]) => { const el = document.getElementById('ink');
+        el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerId: id, pointerType: type, isPrimary: primary, clientX: x, clientY: y, width: w, height: w, button: 0, buttons: 1 })); }, [...xy, w, id, primary, type]);
+      await p.waitForTimeout(ms);
+      if (up) await p.evaluate(([x, y, w, id, primary, type]) => { document.getElementById('ink').dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true, pointerId: id, pointerType: type, isPrimary: primary, clientX: x, clientY: y, width: w, height: w, button: 0, buttons: 0 })); }, [...xy, w, id, primary, type]);
+      await p.waitForTimeout(100); };
+    const menuOpen = async () => (await p.locator('#menu.open').count()) === 1;
+    const closeM = async () => { if (await menuOpen()) await p.locator('#menu .dim').click({ position: { x: 5, y: 5 } }); await p.waitForTimeout(100); };
+    await reset(); await p.waitForTimeout(200);
+    let id = 100, okAll = true; const sizes = [];
+    for (const w of [42, 63, 84, 63, 84, 42]) { await fingerHold(await pt(50, 35), w, ++id); const o = await menuOpen(); okAll = okAll && o; sizes.push(w + (o ? '✓' : '✗')); await closeM(); }
+    check(`${screen} · iPhone finger holds (42/63/84 px) open the menu every time`, okAll, sizes.join(' '));
+    await fingerHold(await pt(40, 30), 63, ++id, { up: false, ms: 50 });   // this finger's pointerup is lost
+    await fingerHold(await pt(60, 40), 63, ++id);
+    check(`${screen} · hold still works after a lost finger lift`, await menuOpen()); await closeM();
+    await fingerHold(await pt(30, 30), 0, ++id, { type: 'pen', ms: 30 });   // stylus stroke, then a palm lands
+    await fingerHold(await pt(60, 40), 120, ++id);
+    check(`${screen} · palm right after the stylus is still ignored`, !(await menuOpen())); await closeM();
+
     check(`${screen} · no script errors`, errors.length === 0, errors.join(' | '));
     await p.close();
   }

@@ -409,12 +409,14 @@ function redrawInk() {
 // ---------- Input: draw, drag markers, long press for formations, palm rejection ----------
 let live = null, livePointer = null, drag = null, press = null, lifted = null;
 let selected = new Set();   // keys of selected players (tap a player to toggle)
-let lastPenTime = -1e9;
+let lastPenTime = -1e9, livePointerType = '';
 const PEN_GRACE = 1000;
+// Palm rejection is for stylus users only. iPhones report a normal finger as 42, 63 or 84 px wide
+// (a firmer press reads bigger), so judging fingers by size alone threw away real holds on iOS.
 function isPalm(e) {
-  if (e.pointerType !== 'touch') return false;
+  if (e.pointerType !== 'touch' || lastPenTime < 0) return false;
   if (performance.now() - lastPenTime < PEN_GRACE) return true;
-  return Math.max(e.width || 0, e.height || 0) > 44;
+  return Math.max(e.width || 0, e.height || 0) > 100;
 }
 function notePen(e) { if (e.pointerType === 'pen') lastPenTime = performance.now(); }
 function radiusFor(e) {
@@ -446,6 +448,12 @@ const tokByKey = (k) => tokens.find((t) => tkey(t) === k);
 stage.addEventListener('pointerdown', (e) => {
   notePen(e);
   if (e.target.closest('#menu') || e.button > 0 || isPalm(e)) return;
+  if (e.pointerType === 'touch' && e.isPrimary) {
+    // The only finger on the glass: anything still marked as touching was lost (iOS can drop a pointerup),
+    // so forget it rather than let a stale finger block holds or turn this touch into a pinch.
+    touches.clear(); pinch = null;
+    if (livePointer !== null && livePointerType === 'touch') cancelGesture();
+  }
   if (e.pointerType === 'touch') touches.set(e.pointerId, local(e));
   if (pinch) return;                          // a third finger during a pinch: ignore
   if (livePointer !== null) {
@@ -460,7 +468,7 @@ stage.addEventListener('pointerdown', (e) => {
   }
   e.preventDefault();
   try { stage.setPointerCapture(e.pointerId); } catch (_) {}
-  livePointer = e.pointerId;
+  livePointer = e.pointerId; livePointerType = e.pointerType;
   wakeLock();
   const [px, py] = local(e);
   const t = pickAt(px, py);
