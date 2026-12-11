@@ -538,7 +538,7 @@ function endStroke(e) {
       if (t) ball = { tk: tkey(t), ux: t.team === 0 ? dir : -dir, uy: 0 };
       const [nx, ny] = ballPos(), m = [nx - d.x0, ny - d.y0];   // its passes travel with it
       strokes = strokes.map((st) => st.tk === 'ball' ? { ...st, p: st.p.map((v, i) => +(v + m[i % 2]).toFixed(2)) } : st);
-      history.push({ t: 'tok', ruck, ball: d.savedBall, saved: d.saved, strokes: d.savedStrokes }); changed();
+      history.push({ t: 'tok', ruck, phase, ball: d.savedBall, saved: d.saved, strokes: d.savedStrokes }); changed();
     }
     drawTokens(); redrawInk();
     return;
@@ -550,7 +550,7 @@ function endStroke(e) {
       const moved = new Map(d.group.map((t, i) => [tkey(t), [t.x - d.starts[i][0], t.y - d.starts[i][1]]]));
       if (ball && ball.tk != null && moved.has(ball.tk)) moved.set('ball', moved.get(ball.tk));
       strokes = strokes.map((st) => { const m = moved.get(st.tk); return m ? { ...st, p: st.p.map((v, i) => +(v + m[i % 2]).toFixed(2)) } : st; });
-      history.push({ t: 'tok', ruck, ball: cloneBall(), saved: d.saved, strokes: d.savedStrokes }); changed();
+      history.push({ t: 'tok', ruck, phase, ball: cloneBall(), saved: d.saved, strokes: d.savedStrokes }); changed();
     }
     drawTokens(); redrawInk();
     return;
@@ -792,10 +792,11 @@ function ballFor(kind, side, f) {
 function placeFormation(kind, side, label) {
   finishAnim();
   const f = buildFormation(kind, side, menuAt.x, menuAt.y, showOpp);
-  history.push({ t: 'tok', ruck, ball: cloneBall(), saved: snap(), strokes }); ruck = null;
+  history.push({ t: 'tok', ruck, phase, ball: cloneBall(), saved: snap(), strokes }); ruck = null;
   strokes = strokes.map((st) => st.tk != null ? (({ tk, ...rest }) => rest)(st) : st);   // old runs stay, no longer tied to a player
   const mk = (team) => (p) => ({ n: p.n, team, x: +clamp(p.x, 0.6, L - 0.6).toFixed(2), y: +clamp(p.y, 0.6, W - 0.6).toFixed(2) });
   tokens = f.us.map(mk(0)).concat(f.them.map(mk(1)));
+  phase = PODS[variant][kind] && side === 'att' ? { team: 0, pods: PODS[variant][kind], dirY: 0, n: 0 } : null;   // phase play starts over
   const b = ballFor(kind, side, f);
   if (!b) ball = null;
   else if (b.at) ball = { x: +clamp(b.at[0], 0.6, L - 0.6).toFixed(2), y: +clamp(b.at[1], 0.6, W - 0.6).toFixed(2) };
@@ -811,14 +812,27 @@ const FWD_MAX = { 15: 8, 10: 5, 7: 3 };
 const POD_SIZE = { 15: 3, 10: 2, 7: 3 };   // 10s run forward pods of 2
 const dist2 = (t, x, y) => (t.x - x) ** 2 + (t.y - y) ** 2;
 // o = { shape, att, def, attTeam, selKeys }: breakdown tweaks; defaults follow the tackle zone.
-const SHAPE_NAMES = { open: 'Open side', split: 'Split', blind: 'Blind side pod', pickgo: 'Pick & go', boxkick: 'Box kick' };
+const SHAPE_NAMES = { seq: 'Phase play', open: 'Open side', split: 'Split', blind: 'Blind side pod', pickgo: 'Pick & go', boxkick: 'Box kick' };
 const zoneOf = (ty) => ty < W / 3 ? 'left' : ty > W * 2 / 3 ? 'right' : 'split';
+// Pods for phase play. Open-play shapes name theirs; otherwise forwards are grouped by number (POD_SIZE).
+const PODS = {
+  15: { '1331': [[6], [1, 2, 3], [4, 5, 7], [8]], '242': [[6, 8], [1, 2], [3, 4], [5, 7]] },
+  10: { '131': [[1, 4], [2], [3, 5]] },
+  7: { shape7: [[3], [2], [1]] },
+};
+function defaultPods(att) {
+  const ps = POD_SIZE[variant], f = att.filter((t) => t.n <= FWD_MAX[variant]).map((t) => t.n).sort((a, b) => a - b), out = [];
+  for (let i = 0; i < f.length; i += ps) out.push(f.slice(i, i + ps));
+  return out;
+}
+let seqNext = null, seqNextLat = 0, seqDir = 0;
+let phase = null;   // phase play memory: { team, pods, dirY (+1/-1 across the field, 0 = not set), n }   // set by tackleAt: the pod lined up for the next ball (for the toast)
 function tackleAt(tx, ty, o = {}) {
+  seqNext = null;
   tx = clamp(tx, IG + 1, L - IG - 1); ty = clamp(ty, 3, W - 3);
   const sel = o.selKeys ? tokens.filter((t) => o.selKeys.includes(tkey(t))) : tokens.filter((t) => selected.has(tkey(t)));
   const attTeam = o.attTeam != null ? o.attTeam : sel.length ? sel[0].team : 0, defTeam = 1 - attTeam;
-  const zone = zoneOf(ty);
-  const shape = o.shape || (zone === 'split' ? 'split' : 'open');
+  const shape = o.shape || 'seq';
   const nAtt = o.att || 3, nDef = o.def != null ? o.def : 2;
   const dA = attTeam === 0 ? dir : -dir;                 // way the attack is going
   const att = tokens.filter((t) => t.team === attTeam), def = tokens.filter((t) => t.team === defTeam);
@@ -829,12 +843,25 @@ function tackleAt(tx, ty, o = {}) {
   // attack ruck: carrier = selected player nearest the tackle; the next selected (then nearest forwards) clean over it
   const pool = sel.filter((t) => t.team === attTeam && t.n !== 9).sort((a, b) => dist2(a, tx, ty) - dist2(b, tx, ty));
   const rest = att.filter((t) => !pool.includes(t) && t.n !== 9).sort((a, b) => (isFwd(b.n) - isFwd(a.n)) || dist2(a, tx, ty) - dist2(b, tx, ty));
-  const ruck = pool.concat(rest).slice(0, nAtt);
+  // phase play: the carrier's pod (or the pod nearest the tackle) goes into contact together
+  const podsN = (o.pods || defaultPods(att)).map((p) => p.filter((n) => att.some((t) => t.n === n))).filter((p) => p.length);
+  const podOf = (n) => podsN.find((p) => p.includes(n));
+  const podTok = (p) => p.map((n) => att.find((t) => t.n === n));
+  const meanD = (p) => podTok(p).reduce((a, t) => a + dist2(t, tx, ty), 0) / p.length;
+  let ruckPod = null, carrier = pool[0] || null;
+  if (shape === 'seq') {
+    ruckPod = carrier && podOf(carrier.n) || podsN.slice().sort((a, b) => meanD(a) - meanD(b))[0] || null;
+    if (!carrier && ruckPod) carrier = podTok(ruckPod).sort((a, b) => dist2(a, tx, ty) - dist2(b, tx, ty))[0];
+  }
+  const podMates = ruckPod ? podTok(ruckPod).filter((t) => t !== carrier).sort((a, b) => dist2(a, tx, ty) - dist2(b, tx, ty)) : [];
+  const ruck = (carrier ? [carrier] : []).concat(podMates, pool.slice(1), rest).filter((t, i, a) => a.indexOf(t) === i).slice(0, nAtt);
   if (ruck[0]) put(ruck[0], 0.3, ty);
   if (ruck[1]) put(ruck[1], -0.8, ty - 0.6);
   if (ruck[2]) put(ruck[2], -0.8, ty + 0.6);
   if (ruck[3]) put(ruck[3], -1.8, ty);
-  const open = ty < W / 2 ? 1 : -1, roomOf = (s) => Math.max(1, (s > 0 ? W - ty : ty) - 2.5);
+  const roomOf = (s) => Math.max(1, (s > 0 ? W - ty : ty) - 2.5);
+  // phase play goes the way the attack is travelling (o.dirY); every other shape goes to the open (wider) side
+  let open = shape === 'seq' && o.dirY ? o.dirY : ty < W / 2 ? 1 : -1;
   const nine = att.find((t) => t.n === 9);
   if (nine) shape === 'boxkick' ? put(nine, 3.4, ty - open * 0.8) : put(nine, 3, ty);   // behind the ball at the back of the ruck
 
@@ -847,6 +874,29 @@ function tackleAt(tx, ty, o = {}) {
   } else if (shape === 'boxkick') {
     // forwards guard the ruck and fan out on the open side
     fwds.forEach((t, i) => put(t, 3 + (i % 2) * 1.5, ty + open * Math.min(3 + i * 2.5, roomOf(open))));
+  } else if (shape === 'seq') {
+    // pods keep their order: the next pod in the direction of play sets up 4-6 m off the ruck to take the next ball,
+    // the pods beyond it hold their places further out. Pods behind the ball give a short option on the blind side
+    // when there is room, otherwise they fold round to the end of the line.
+    const live = podsN.map((p) => podTok(p).filter((t) => !target.has(t))).filter((p) => p.length);
+    const meanY = (p) => p.reduce((a, t) => a + t.y, 0) / p.length;
+    const isAhead = (p) => (meanY(p) - ty) * open > -2;
+    if (live.length && !live.some(isAhead)) open = -open;   // every pod is behind the ball: the play comes back
+    const ahead = live.filter(isAhead).sort((a, b) => (meanY(a) - meanY(b)) * open);
+    const behind = live.filter((p) => !ahead.includes(p)).sort((a, b) => (meanY(b) - meanY(a)) * open);
+    const blind = behind.length && roomOf(-open) >= 10 ? [behind.shift()] : [];
+    const queue = ahead.concat(behind), roomA = roomOf(open);
+    const sp = queue.length > 1 ? Math.min(12, Math.max(4, (roomA - 9) / (queue.length - 1))) : 0;
+    const podAt = (pod, lat, s) => {
+      const [lead, a, b] = pod.slice().sort((p, q) => Math.abs(p.y - (ty + s * lat)) - Math.abs(q.y - (ty + s * lat)));
+      put(lead, 3.5, ty + s * lat);
+      if (a) put(a, 5.5, ty + s * (b ? lat - 2 : lat + 1.8));
+      if (b) put(b, 5.5, ty + s * (lat + 2));
+    };
+    queue.forEach((pod, i) => podAt(pod, Math.min(5 + i * sp, roomA - 1.5), open));
+    blind.forEach((pod) => podAt(pod, Math.min(6, roomOf(-open) - 2), -open));
+    seqNext = queue[0] ? queue[0].map((t) => t.n) : null; seqDir = open;
+    seqNextLat = queue[0] ? 5 : 0;
   } else {
     // forwards in pods (3s as triangles, 2s in 10s); split shares them across both sides, blind sends the first pod short
     const ps = POD_SIZE[variant], pods = []; for (let i = 0; i < fwds.length; i += ps) pods.push(fwds.slice(i, i + ps));
@@ -863,7 +913,8 @@ function tackleAt(tx, ty, o = {}) {
   }
   const byN = (n) => backs.find((t) => t.n === n);
   const main = open, other = -open, deep = shape === 'pickgo' ? 4 : 0;
-  const centres = [12, 13].map(byN).filter(Boolean), wings = [11, 14].map(byN).filter(Boolean);
+  const centres = [12, 13].map(byN).filter(Boolean);
+  const wings = [11, 14].map(byN).filter(Boolean).sort((a, b) => (b.y - a.y) * main);   // each wing keeps its own side of the field
   const ten = byN(10), fb = byN(15);
   if (shape === 'boxkick') {
     // chasers level with the kick on the open side, short-side wing up on the blind side, 15 back to cover
@@ -873,8 +924,8 @@ function tackleAt(tx, ty, o = {}) {
       put(t, 3, ty + s * (s === main ? Math.max(4, Math.min(26, roomOf(main))) : Math.max(1, Math.min(8, roomOf(other))))); });
     if (fb) put(fb, 25, ty + main * Math.min(8, roomOf(main) * 0.4));
   } else {
-    // backs: 10 first receiver on the main side, centres outside, wings on the edges, 15 deep
-    if (ten) put(ten, 9 + deep, ty + main * Math.min(9, roomOf(main) * 0.4));
+    // backs: 10 first receiver on the main side (behind the next pod in phase play), centres outside, wings on the edges, 15 deep
+    if (ten) put(ten, 9 + deep, ty + main * Math.min(shape === 'seq' && seqNext ? seqNextLat + 4 : 9, roomOf(main) * 0.4));
     centres.forEach((t, i) => {
       const s = shape === 'split' && i === 1 ? other : main, room = roomOf(s);
       const lat = shape === 'split' && i === 1 ? Math.min(14, room * 0.6) : Math.min(16 + i * 8, room * (0.55 + i * 0.15));
@@ -987,10 +1038,10 @@ function doKick(px, py) {
   const mine = sel.filter((t) => t.team === kTeam), held = ball && ball.tk != null && mine.find((t) => tkey(t) === ball.tk);
   const kicker = held || mine[0] || null;
   const plan = kickPlan(x, y, kTeam, kicker && tkey(kicker));
-  history.push({ t: 'tok', ruck, ball: cloneBall(), saved: snap(), strokes });
+  history.push({ t: 'tok', ruck, phase, ball: cloneBall(), saved: snap(), strokes });
   strokes = [];                                         // new phase: every drawn line goes (undo brings them back)
   redrawInk();
-  ruck = null; selected.clear();
+  ruck = null; phase = null; selected.clear();
   const from = kicker ? [kicker.x, kicker.y] : null, start = from || ballPos() || [plan.bx, plan.by];
   ball = { x: start[0], y: start[1], from };
   plan.target.set(ball, [plan.bx, plan.by]);
@@ -1002,7 +1053,7 @@ let ruck = null;   // { tx, ty, attTeam, selKeys, shape, att, def }
 function applyRuck(r, label, newPhase) {
   finishAnim();
   const target = tackleAt(r.tx, r.ty, r);
-  history.push({ t: 'tok', ruck, ball: cloneBall(), saved: snap(), strokes });
+  history.push({ t: 'tok', ruck, phase, ball: cloneBall(), saved: snap(), strokes });
   // a new tackle starts a new phase: every drawn line goes (undo brings them back)
   strokes = newPhase ? [] : strokes.map((st) => st.tk != null ? (({ tk, ...rest }) => rest)(st) : st);
   if (newPhase) redrawInk();
@@ -1018,9 +1069,16 @@ function doTackle(px, py) {
   const [x, y] = toPitch(px, py);
   const tx = clamp(x, IG + 1, L - IG - 1), ty = clamp(y, 3, W - 3);
   const sel = tokens.filter((t) => selected.has(tkey(t)));
-  const r = { tx, ty, attTeam: sel.length ? sel[0].team : 0, selKeys: sel.map(tkey),
-              shape: zoneOf(ty) === 'split' ? 'split' : 'open', att: 3, def: 2 };
-  applyRuck(r, `Tackle: ruck set, ${r.shape === 'split' ? 'split attack' : 'attack to the open side'}`, true);
+  const attTeam = sel.length ? sel[0].team : 0;
+  // phase play: keep going the same way until the next pod would be within ~15 m of touch, then come back
+  const prev = phase && phase.team === attTeam ? phase : null;
+  let dirY = prev && prev.dirY ? prev.dirY : ty < W / 2 ? 1 : -1;
+  if (prev && prev.dirY && (dirY > 0 ? W - ty : ty) < 15) dirY = -dirY;
+  const pods = prev ? prev.pods : defaultPods(tokens.filter((t) => t.team === attTeam));
+  const r = { tx, ty, attTeam, selKeys: sel.map(tkey), shape: 'seq', att: variant === 15 ? 3 : 2, def: 2, pods, dirY, n: (prev ? prev.n : 0) + 1 };
+  applyRuck(r, null, true);
+  r.next = seqNext; if (seqDir) r.dirY = seqDir;
+  phase = { team: attTeam, pods, dirY: r.dirY, n: r.n };
   openBreakdown();
 }
 // long press within a few metres of the ruck reopens the breakdown ring
@@ -1140,7 +1198,7 @@ function openActions(x, y) {
 }
 function shapesFor(ty) {
   const z = zoneOf(ty), blindRoom = ty < W / 2 ? ty : W - ty;
-  return ['open', 'split', 'blind', 'pickgo', 'boxkick'].filter((k) => (k !== 'split' || z === 'split') && (k !== 'blind' || blindRoom >= 8));
+  return ['seq', 'open', 'split', 'blind', 'pickgo', 'boxkick'].filter((k) => (k !== 'split' || z === 'split') && (k !== 'blind' || blindRoom >= 8));
 }
 function openBreakdown() {
   if (!ruck) return;
@@ -1148,8 +1206,9 @@ function openBreakdown() {
   menuAt = { x, y }; menu.classList.add('open');
   const hasDef = tokens.some((t) => t.team !== r.attTeam);
   ringItems(shapesFor(r.ty).map((k) => ({ t: SHAPE_NAMES[k], cls: k === r.shape ? 'att' : '',
-      go: () => { if (k !== r.shape) applyRuck({ ...r, shape: k }, `Breakdown: ${SHAPE_NAMES[k].toLowerCase()}`); openBreakdown(); } })),
-    { html: '<b style="font-size:22px">✕</b>', label: 'Close', go: closeMenu }, `Breakdown · ${SHAPE_NAMES[r.shape]}`, hasDef ? 46 : 0);
+      go: () => { if (k !== r.shape) { applyRuck({ ...r, shape: k }, `Breakdown: ${SHAPE_NAMES[k].toLowerCase()}`); ruck.next = seqNext; } openBreakdown(); } })),
+    { html: '<b style="font-size:22px">✕</b>', label: 'Close', go: closeMenu },
+    r.shape === 'seq' && r.next ? `Phase ${r.n} · ${r.next.join('-')} next` : `Phase ${r.n || 1} · ${SHAPE_NAMES[r.shape]}`, hasDef ? 46 : 0);
   document.getElementById('toast').classList.remove('show');   // the title says what changed
   const top = -parseFloat(ring.querySelector('.title').style.top);
   const seg = (lbl, key, vals, dy) => {
@@ -1160,7 +1219,7 @@ function openBreakdown() {
     b.addEventListener('click', (e) => {
       const sp = e.target.closest('span[data-v]'); if (!sp) return;
       const v = +sp.dataset.v; if (v === r[key]) return;
-      applyRuck({ ...r, [key]: v }, `${lbl}: ${v}`); openBreakdown();
+      applyRuck({ ...r, [key]: v }, `${lbl}: ${v}`); ruck.next = seqNext; openBreakdown();
     });
     ring.appendChild(b);
   };
@@ -1175,7 +1234,7 @@ menu.querySelector('.dim').addEventListener('click', closeMenu);
 function showVariant() { variantBtn.textContent = V().name; }
 function cycleVariant() {
   variant = variant === 15 ? 10 : variant === 10 ? 7 : 15;
-  ruck = null; showVariant(); changed();
+  ruck = null; phase = null; showVariant(); changed();
   toast(`${V().name}: formations use ${variant} players`);
 }
 
@@ -1202,6 +1261,7 @@ function undo() {
   const h = history.pop(); if (!h) return;
   if ('ruck' in h) ruck = h.ruck;
   if ('ball' in h) ball = h.ball;
+  if ('phase' in h) phase = h.phase;
   selected.clear();
   if (h.t === 'add') strokes.pop();
   else if (h.t === 'tok') { tokens = h.saved; if (h.strokes) strokes = h.strokes; }
@@ -1212,14 +1272,14 @@ function clearBoard() {
   finishAnim();
   // Two stages: first tap wipes drawn lines and runs; next tap removes players and returns to the full field.
   if (strokes.length || (ball && ball.from)) {
-    history.push({ t: 'clear', ruck, ball: cloneBall(), saved: strokes, savedTok: tokens, savedZoom: zoom && { ...zoom } }); strokes = [];
+    history.push({ t: 'clear', ruck, phase, ball: cloneBall(), saved: strokes, savedTok: tokens, savedZoom: zoom && { ...zoom } }); strokes = [];
     if (ball && ball.from) { ball = { ...ball, from: null }; drawTokens(); }   // the kick path goes with the lines
     redrawInk(); changed();
     toast(tokens.length ? 'Lines cleared. Tap again to reset the board' : 'Cleared. Tap undo to bring it back');
     return;
   }
   if (!tokens.length && !zoom && !ball) return;
-  history.push({ t: 'clear', ruck, ball: cloneBall(), saved: strokes, savedTok: tokens, savedZoom: zoom && { ...zoom } }); tokens = []; selected.clear(); ruck = null; ball = null;
+  history.push({ t: 'clear', ruck, phase, ball: cloneBall(), saved: strokes, savedTok: tokens, savedZoom: zoom && { ...zoom } }); tokens = []; selected.clear(); ruck = null; ball = null; phase = null;
   if (zoom) { zoom = null; setView(); } else drawTokens();
   changed();
   toast('Board reset. Tap undo to bring it back');
