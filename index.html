@@ -901,9 +901,9 @@ function tackleAt(tx, ty, o = {}) {
   return target;
 }
 // ---------- "Kick here": the ball goes to the press point; the kicking team sets its chase ----------
-// Kicker stays where they kicked from. The nearest chasers go at the ball (3 on a short, contestable kick); the rest
+// Kicker chases up just behind the line to put teammates onside (the dashed kick path shows where it came from). The nearest chasers go at the ball (3 on a short, contestable kick); the rest
 // form a chase line that fills lanes across the field, a little deeper the further they are from the ball. On a kick
-// near touch the line works in from that touchline and the far wing hangs back (pendulum). In 15s the tight five fill
+// near touch the line works in from that touchline. 15 and the far wing always hold back as a back two. In 15s the tight five fill
 // the inside lanes as a second wave. 15 (else 9) sweeps behind for a return kick. If shown, the opposition's back three field it.
 const CHASERS = { 15: [2, 3], 10: [2, 2], 7: [1, 2] };   // [long kick, short kick]
 function kickPlan(bx, by, kTeam, kickerKey) {
@@ -921,14 +921,15 @@ function kickPlan(bx, by, kTeam, kickerKey) {
   let rest = team.filter((t) => t !== kicker);
   const sweeper = rest.find((t) => t.n === 15) || rest.find((t) => t.n === 9) || null;
   rest = rest.filter((t) => t !== sweeper);
+  // back two (Kellen): 15 and the wing furthest from the ball hold back for a return kick; the ball-side wing can chase
+  const pend = variant !== 7 ? rest.filter((t) => t.n === 11 || t.n === 14).sort((a, b) => Math.abs(b.y - by) - Math.abs(a.y - by))[0] || null : null;
+  rest = rest.filter((t) => t !== pend);
   // chasers: the nearest of the back row, centres and wings; front-five forwards, then 9 and 10, only when they are much nearer
   const pen = (n) => n === 9 || n === 10 ? 60 : n <= Math.min(5, FWD_MAX[variant]) ? 25 : 0;
   const score = (t) => Math.sqrt(dist2(t, bx, by)) + pen(t.n);
   const cand = rest.filter((t) => !tight(t.n)).sort((a, b) => score(a) - score(b));
   const chasers = cand.slice(0, CHASERS[variant][short ? 1 : 0]);
   rest = rest.filter((t) => !chasers.includes(t));
-  const pend = touch && variant !== 7 ? rest.filter((t) => t.n === 11 || t.n === 14).sort((a, b) => (a.y - b.y) * bs)[0] || null : null;
-  rest = rest.filter((t) => t !== pend);
   const front = rest.filter((t) => !tight(t.n)), second = rest.filter((t) => tight(t.n));
   const gap = short ? 4 : 8;
   const lanes = (n, a, b) => n <= 0 ? [] : n === 1 ? [(a + b) / 2] : Array.from({ length: n }, (_, i) => a + (b - a) * i / (n - 1));
@@ -946,10 +947,10 @@ function kickPlan(bx, by, kTeam, kickerKey) {
     const half = (second.length - 1) * 7 / 2, c = touch ? fromTouch(dT + 8) : by, a = clamp(c - half, 5, W - 5 - 2 * half);
     fill(second, lanes(second.length, a, a + 2 * half), gap + 8);
   }
-  if (pend) put(pend, gap + 10, fromTouch(W - 14));
+  if (pend) touch ? put(pend, gap + 10, fromTouch(W - 14)) : put(pend, gap + 12, pend.y < by ? 14 : W - 14);
+  if (kicker) put(kicker, gap + 3, by - bs * 2);
   if (sweeper) {
     let sy = (by + W / 2) / 2; const sx = bx - dK * (gap + (short ? 15 : 16));
-    if (kicker && Math.hypot(kicker.x - sx, kicker.y - sy) < 4) sy += sy < W / 2 ? 6 : -6;   // don't stand on the kicker
     put(sweeper, gap + (short ? 15 : 16), sy);
   }
   // opposition: everyone reacts. Back three field it (catcher under the ball, two in support); forwards
