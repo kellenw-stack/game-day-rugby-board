@@ -15,3 +15,11 @@ python3 -m http.server 8000
 ```
 
 Then open http://localhost:8000 (the service worker needs `http://localhost` or HTTPS).
+
+## Regression tests
+
+```sh
+node tests/regression.js
+```
+
+Drives the app in headless Chromium (Playwright) on a tablet in landscape and portrait and on a phone: every formation in 15s/10s/7s in attack and defence, drawing and undo, Tackle here phase play, Kick here, the ball, clear, reload and the offline service worker. Run it before every release; it exits non-zero on any failure. It does not cover real Android/iPad hardware, Safari/WebKit, pen pressure or pinch-zoom.
