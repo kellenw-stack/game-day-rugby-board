@@ -1079,7 +1079,8 @@ function doTackle(px, py) {
   applyRuck(r, null, true);
   r.next = seqNext; if (seqDir) r.dirY = seqDir;
   phase = { team: attTeam, pods, dirY: r.dirY, n: r.n };
-  openBreakdown();
+  // phases just carry on: no ring here (hold inside the yellow circle to change the breakdown)
+  toast(`Phase ${r.n}${r.next ? ` · ${r.next.join('-')} next` : ''}. Hold the ring to change`);
 }
 // long press within a few metres of the ruck reopens the breakdown ring
 function ruckHit(px, py) {
